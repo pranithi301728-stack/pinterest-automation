@@ -56,7 +56,7 @@ def generate_pin_json(prompt: str) -> tuple[dict, str]:
     if gemini_key:
         try:
             url = (
-                "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
+                "https://generativelanguage.googleapis.com/v1beta/models/"
                 f"gemini-2.5-flash:generateContent?key={gemini_key}"
             )
             data = _post_json(
@@ -75,7 +75,7 @@ def generate_pin_json(prompt: str) -> tuple[dict, str]:
     if groq_key:
         try:
             data = _post_json(
-                "[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)",
+                "https://api.groq.com/openai/v1/chat/completions",
                 {
                     "model": "llama-3.3-70b-versatile",
                     "messages": [{"role": "user", "content": prompt}],
@@ -92,14 +92,14 @@ def generate_pin_json(prompt: str) -> tuple[dict, str]:
     if or_key:
         try:
             data = _post_json(
-                "[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)",
+                "https://openrouter.ai/api/v1/chat/completions",
                 {
                     "model": "openrouter/free",
                     "messages": [{"role": "user", "content": prompt}],
                 },
                 {
                     "Authorization": f"Bearer {or_key}",
-                    "HTTP-Referer": "[https://github.com](https://github.com)",
+                    "HTTP-Referer": "https://github.com",
                     "X-Title": "Pinterest Automation HQ",
                 },
             )
