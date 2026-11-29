@@ -1,0 +1,55 @@
+name: Google Sheets OAuth Smoke Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test token exchange and Google API access
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          data = urllib.parse.urlencode({
+              "client_id": os.environ["GOOGLE_CLIENT_ID"],
+              "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+              "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"],
+              "grant_type": "refresh_token",
+          }).encode()
+
+          req = urllib.request.Request(
+              "https://oauth2.googleapis.com/token",
+              data=data,
+              headers={"Content-Type": "application/x-www-form-urlencoded"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req) as resp:
+              token_payload = json.loads(resp.read().decode())
+
+          access_token = token_payload["access_token"]
+          print("Access token received successfully. Expires in:", token_payload.get("expires_in"))
+
+          drive_req = urllib.request.Request(
+              "https://www.googleapis.com/drive/v3/files?pageSize=5&fields=files(id,name)",
+              headers={"Authorization": f"Bearer {access_token}"},
+          )
+          with urllib.request.urlopen(drive_req) as drive_resp:
+              print("Drive API response:", drive_resp.read().decode())
+          EOF
