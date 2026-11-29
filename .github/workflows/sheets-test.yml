@@ -30,9 +30,9 @@ jobs:
           import urllib.request
 
           token_data = urllib.parse.urlencode({
-              "client_id": os.environ["GOOGLE_CLIENT_ID"],
-              "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
-              "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"],
+              "client_id": os.environ["GOOGLE_CLIENT_ID"].strip(),
+              "client_secret": os.environ["GOOGLE_CLIENT_SECRET"].strip(),
+              "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"].strip(),
               "grant_type": "refresh_token",
           }).encode()
 
@@ -45,14 +45,14 @@ jobs:
           with urllib.request.urlopen(token_req) as resp:
               access_token = json.loads(resp.read().decode())["access_token"]
 
-          sheet_id = os.environ["SHEET_ID"]
-          range_encoded = urllib.parse.quote("Sheet1!A:C")
+          sheet_id = os.environ["SHEET_ID"].strip()
+          range_encoded = urllib.parse.quote("Keywords!A:C")
           append_url = (
               f"https://sheets.googleapis.com/v4/spreadsheets/{sheet_id}"
               f"/values/{range_encoded}:append?valueInputOption=USER_ENTERED"
           )
 
-          now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+          now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
           body = json.dumps({
               "values": [[now_str, "GitHub Actions", "Row append test passed"]]
           }).encode()
