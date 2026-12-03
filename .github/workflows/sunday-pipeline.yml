@@ -2,13 +2,13 @@ name: Sunday Catalog Sync & Pin Factory
 
 on:
   schedule:
-    - cron: "0 6 * * 0"
+    - cron: '0 2 * * 0' # Every Sunday
   workflow_dispatch:
     inputs:
       max_weekly_pins:
-        description: "Weekly pin cap (18 for Weeks 1-2 warm-up)"
+        description: 'Max pins to generate this run'
         required: false
-        default: "18"
+        default: '18'
 
 permissions:
   contents: write
@@ -16,44 +16,64 @@ permissions:
 jobs:
   sunday-pipeline:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout automation repo
         uses: actions/checkout@v4
+        with:
+          path: automation
+          persist-credentials: true
+
+      - name: Checkout website repo
+        uses: actions/checkout@v4
+        with:
+          repository: pranithi301728-stack/cloudflare-pages
+          token: ${{ secrets.SITE_REPO_TOKEN }}
+          path: website
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: '20'
 
       - name: Install dependencies
+        working-directory: automation
         run: npm install
 
-      - name: Step A - Sync LIVE products to website site-config.json
+      - name: Step A - Sync LIVE products to website site-config.json & Keywords
+        working-directory: automation
         env:
-          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          SITE_REPO_TOKEN: ${{ secrets.SITE_REPO_TOKEN }}
-          SITE_REPO_OWNER: ${{ secrets.SITE_REPO_OWNER }}
-          SITE_REPO_NAME: ${{ secrets.SITE_REPO_NAME }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SITE_CONFIG_PATH: ../website/site-config.json
         run: node scripts/catalog-sync.js
 
       - name: Step B - Generate 1000x1500 PNG pins & Queue Pending rows
+        working-directory: automation
         env:
-          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MAX_WEEKLY_PINS: ${{ github.event.inputs.max_weekly_pins || '18' }}
-          SITE_BASE_URL: "https://cloudflare-pages.pranithi301728.workers.dev"
+          SITE_BASE_URL: "https://workers.dev"
         run: node scripts/pin-factory.js
 
-      - name: Commit generated PNG pins to GitHub
+      - name: Commit & push site-config.json to website repo
+        working-directory: website
+        run: |
+          git config user.name "SheetCraft Bot"
+          git config user.email "bot@sheetcraft.pages.dev"
+          git add site-config.json
+          git diff --staged --quiet || (git commit -m "chore: sync LIVE products from Google Sheets" && git push)
+
+      - name: Commit & push generated PNG pins to automation repo
+        working-directory: automation
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@://github.com"
           git add pins/
-          if ! git diff --staged --quiet; then
-            git commit -m "chore(pins): generate weekly batch [skip ci]"
-            git push
-          else
-            echo "No new pin images to commit."
-          fi
+          git diff --staged --quiet || (git commit -m "chore(pins): generate weekly batch" && git push)
