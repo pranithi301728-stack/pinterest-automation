@@ -45,6 +45,10 @@ function parsePrice(priceStr = "") {
   return Number.isNaN(num) ? 0 : num;
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function generateKeywordsWithGemini(product, boardInfo) {
   if (!GEMINI_API_KEY) {
     throw new Error("Missing GEMINI_API_KEY for keyword generation.");
@@ -68,26 +72,41 @@ Rules:
 4. Return ONLY valid JSON: an array of 10 objects with keys "keyword", "decision_angle", and "seasonal_trend_tag".
 `;
 
-const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GEMINI_API_KEY}`;
+  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GEMINI_API_KEY}`;
+  const maxAttempts = 4;
 
-  const res = await fetch(geminiUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json" },
-    }),
-  });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(geminiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: "application/json" },
+      }),
+    });
 
-  if (!res.ok) {
+    if (res.ok) {
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]";
+      const parsed = JSON.parse(rawText);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+
     const errText = await res.text();
-    throw new Error(`Gemini API error (${res.status}): ${errText}`);
+    const isRetryable = [429, 500, 502, 503, 504].includes(res.status);
+
+    if (!isRetryable || attempt === maxAttempts) {
+      throw new Error(`Gemini API error (${res.status}): ${errText}`);
+    }
+
+    const waitMs = attempt * 3000;
+    console.warn(
+      `Gemini returned ${res.status} on attempt ${attempt}/${maxAttempts}; retrying in ${waitMs / 1000}s...`
+    );
+    await sleep(waitMs);
   }
 
-  const data = await res.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]";
-  const parsed = JSON.parse(rawText);
-  return Array.isArray(parsed) ? parsed : [];
+  return [];
 }
 
 async function main() {
