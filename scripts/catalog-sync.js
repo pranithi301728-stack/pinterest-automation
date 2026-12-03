@@ -68,22 +68,16 @@ Rules:
 4. Return ONLY valid JSON: an array of 10 objects with keys "keyword", "decision_angle", and "seasonal_trend_tag".
 `;
 
-  const geminiUrl =
-    "https://googleapis.com" +
-    "/v1beta/models/gemini-2.5-flash:generateContent?key=" +
-    GEMINI_API_KEY;
-  
-  const res = await fetch(
-    `https://googleapis.com{GEMINI_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      }),
-    }
-  );
+ const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`;
+
+  const res = await fetch(geminiUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: "application/json" },
+    }),
+  });
 
   if (!res.ok) {
     const errText = await res.text();
