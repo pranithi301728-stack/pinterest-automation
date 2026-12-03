@@ -7,20 +7,88 @@ const {
   GOOGLE_CLIENT_SECRET,
   GOOGLE_REFRESH_TOKEN,
   SHEET_ID,
+  GEMINI_API_KEY,
   SITE_CONFIG_PATH = "site-config.json",
+  SITE_BASE_URL = "https://workers.dev",
 } = process.env;
 
-const TOPICS = [
-  "tax-prep-checklists",
-  "small-business-bookkeeping",
-  "freelance-expense-trackers",
-  "tax-deduction-spreadsheets",
-  "budget-cash-flow",
-];
+const BASE_URL = SITE_BASE_URL.replace(/\/$/, "");
+
+// Exact mapping of Topic_ID -> Pinterest Board_Name & Cloudflare sub-page URL
+const TOPIC_MAP = {
+  "tax-prep-checklists": {
+    board_name: "Tax Prep Checklists",
+    landing_page_url: `${BASE_URL}/assets/tax-prep-checklists/`,
+  },
+  "small-business-bookkeeping": {
+    board_name: "Small Business Bookkeeping",
+    landing_page_url: `${BASE_URL}/assets/small-business-bookkeeping/`,
+  },
+  "freelance-expense-trackers": {
+    board_name: "Freelance Expense Trackers",
+    landing_page_url: `${BASE_URL}/assets/freelance-expense-trackers/`,
+  },
+  "tax-deduction-spreadsheets": {
+    board_name: "Tax Deduction Spreadsheets",
+    landing_page_url: `${BASE_URL}/assets/tax-deduction-spreadsheets/`,
+  },
+  "budget-cash-flow": {
+    board_name: "Personal Budget & Cash Flow",
+    landing_page_url: `${BASE_URL}/assets/budget-cash-flow/`,
+  },
+};
+
+const TOPICS = Object.keys(TOPIC_MAP);
 
 function parsePrice(priceStr = "") {
   const num = parseFloat(String(priceStr).replace(/[^0-9.]/g, ""));
   return Number.isNaN(num) ? 0 : num;
+}
+
+async function generateKeywordsWithGemini(product, boardInfo) {
+  if (!GEMINI_API_KEY) {
+    throw new Error("Missing GEMINI_API_KEY for keyword generation.");
+  }
+
+  const prompt = `
+You are a Pinterest SEO strategist specializing in Google Sheets templates, tax prep, bookkeeping, and personal finance.
+Perform deep keyword research and generate 10 high-intent Pinterest search phrases for this product:
+
+- Product Name: ${product.product_title}
+- Core Benefit / Angle: ${product.decision_angle}
+- Price: ${product.price_usd}
+- Target Buyer: ${product.target_buyer || "Freelancers, solo founders & everyday budgeters"}
+- Topic Category: ${product.topic_id}
+- Pinterest Board: ${boardInfo.board_name}
+
+Rules:
+1. Each keyword must be a natural, high-intent Pinterest search query (3–6 words, no hashtags, no keyword stuffing).
+2. Each decision_angle must be a calm, specific, outcome-focused hook (1 short sentence, max 95 chars).
+3. Include a short seasonal_trend_tag (e.g., "Tax Season", "Year-End Prep", "Monthly Reset", "Evergreen", "Q1 Planning").
+4. Return ONLY valid JSON: an array of 10 objects with keys "keyword", "decision_angle", and "seasonal_trend_tag".
+`;
+
+  const res = await fetch(
+    `https://googleapis.com{GEMINI_API_KEY}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: "application/json" },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API error (${res.status}): ${errText}`);
+  }
+
+  const data = await res.json();
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]";
+  const parsed = JSON.parse(rawText);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 async function main() {
@@ -32,44 +100,111 @@ async function main() {
   auth.setCredentials({ refresh_token: GOOGLE_REFRESH_TOKEN });
 
   const sheets = google.sheets({ version: "v4", auth });
-  const res = await sheets.spreadsheets.values.get({
+
+  // 1. Read Products!A2:Q
+  const prodRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SHEET_ID,
     range: "Products!A2:Q",
   });
+  const rows = prodRes.data.values || [];
 
-  const rows = res.data.values || [];
+  // 2. Read existing Keywords!A2:A to determine next Keyword_ID (KW-001, KW-002...)
+  const kwRes = await sheets.spreadsheets.values.get({
+    spreadsheetId: SHEET_ID,
+    range: "Keywords!A2:A",
+  });
+  let nextKwNum = (kwRes.data.values || []).length + 1;
 
-  const liveProducts = rows
-    .filter((row) => {
-      const status = (row[5] || "").trim().toUpperCase();
-      const payhipUrl = (row[12] || "").trim();
-      return status === "LIVE" && payhipUrl.startsWith("http");
-    })
-    .map((row) => {
-      const priceStr = (row[7] || "$0.00").trim();
-      const orderNum = parseInt(row[15], 10);
-      return {
-        product_id: (row[0] || "").trim(),
-        product_title: (row[1] || "").trim(),
-        decision_angle: (row[2] || "").trim(),
-        price_usd: priceStr,
-        price_num: parsePrice(priceStr),
-        topic_id: (row[10] || "tax-prep-checklists").trim(),
-        cta_url: (row[12] || "").trim(),
-        card_badge: (row[13] || "").trim(),
-        launch_month: (row[14] || "").trim(),
-        display_order: Number.isNaN(orderNum) ? 999 : orderNum,
-        target_buyer: (row[16] || "").trim(),
-      };
-    })
-    .sort((a, b) => a.display_order - b.display_order);
+  const liveProducts = [];
+  const newKeywordRows = [];
+  const kwFlagUpdates = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const sheetRowNum = i + 2; // 1-indexed row in Google Sheets
+    const status = (row[5] || "").trim().toUpperCase();
+    const payhipUrl = (row[12] || "").trim();
+
+    if (status !== "LIVE" || !payhipUrl.startsWith("http")) continue;
+
+    const priceStr = (row[7] || "$0.00").trim();
+    const orderNum = parseInt(row[15], 10);
+    const topicId = (row[10] || "tax-prep-checklists").trim();
+    const kwGenerated = (row[11] || "FALSE").trim().toUpperCase() === "TRUE";
+
+    const product = {
+      product_id: (row[0] || "").trim(),
+      product_title: (row[1] || "").trim(),
+      decision_angle: (row[2] || "").trim(),
+      price_usd: priceStr,
+      price_num: parsePrice(priceStr),
+      topic_id: topicId,
+      cta_url: payhipUrl,
+      card_badge: (row[13] || "").trim(),
+      launch_month: (row[14] || "").trim(),
+      display_order: Number.isNaN(orderNum) ? 999 : orderNum,
+      target_buyer: (row[16] || "").trim(),
+    };
+
+    liveProducts.push(product);
+
+    // 3. Generate deep keywords for any LIVE product where Col L (Keywords_Generated) is FALSE
+    if (!kwGenerated && product.product_title) {
+      const boardInfo = TOPIC_MAP[topicId] || TOPIC_MAP["tax-prep-checklists"];
+      console.log(`Generating 10 keywords via Gemini for ${product.product_id} (${product.product_title})...`);
+
+      const ideas = await generateKeywordsWithGemini(product, boardInfo);
+
+      for (const item of ideas) {
+        const kwId = `KW-${String(nextKwNum++).padStart(3, "0")}`;
+        newKeywordRows.push([
+          kwId,                                         // Col A: Keyword_ID
+          (item.keyword || "").trim(),                  // Col B: Keyword
+          boardInfo.board_name,                         // Col C: Board_Name
+          (item.decision_angle || product.decision_angle).trim(), // Col D: Decision_Angle
+          boardInfo.landing_page_url,                   // Col E: Landing_Page_URL
+          (item.seasonal_trend_tag || "Evergreen").trim(), // Col F: Seasonal_Trend_Tag
+          "Active",                                     // Col G: Status
+        ]);
+      }
+
+      // Queue Col L update to TRUE
+      kwFlagUpdates.push({
+        range: `Products!L${sheetRowNum}`,
+        values: [["TRUE"]],
+      });
+    }
+  }
+
+  // 4. Write new keywords to Keywords!A:G and mark Products!L = TRUE
+  if (newKeywordRows.length > 0) {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: SHEET_ID,
+      range: "Keywords!A:G",
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: newKeywordRows },
+    });
+
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: SHEET_ID,
+      requestBody: {
+        valueInputOption: "USER_ENTERED",
+        data: kwFlagUpdates,
+      },
+    });
+
+    console.log(`Added ${newKeywordRows.length} Active keywords and marked ${kwFlagUpdates.length} products TRUE.`);
+  } else {
+    console.log("No new unseeded LIVE products found in Products tab.");
+  }
+
+  // 5. Build & write site-config.json for Cloudflare Pages
+  liveProducts.sort((a, b) => a.display_order - b.display_order);
 
   const freeProduct = liveProducts.find((p) => p.price_num === 0) || null;
-
   const paidProducts = liveProducts
     .filter((p) => p.price_num > 0)
     .map(({ price_num, ...rest }) => rest);
-
   const cleanFree = freeProduct
     ? (({ price_num, ...rest }) => rest)(freeProduct)
     : null;
