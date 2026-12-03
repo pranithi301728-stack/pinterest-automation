@@ -57,6 +57,7 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
+          GOOGLE_SHEET_ID: ${{ secrets.SHEET_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MAX_WEEKLY_PINS: ${{ github.event.inputs.max_weekly_pins || '18' }}
           SITE_BASE_URL: "https://workers.dev"
