@@ -9,7 +9,7 @@ const {
   SHEET_ID,
   GEMINI_API_KEY,
   SITE_CONFIG_PATH = "site-config.json",
-  SITE_BASE_URL = "https://workers.dev",
+  SITE_BASE_URL = "https://cloudflare-pages.pranithi301728.workers.dev/",
 } = process.env;
 
 const BASE_URL = SITE_BASE_URL.replace(/\/$/, "");
