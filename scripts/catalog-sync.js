@@ -55,8 +55,8 @@ async function generateKeywordsWithGemini(product, boardInfo) {
   }
 
   const prompt = `
-You are a Pinterest SEO strategist specializing in Google Sheets templates, tax prep, bookkeeping, and personal finance.
-Perform deep keyword research and generate 10 high-intent Pinterest search phrases for this product:
+You are a Pinterest SEO & conversion strategist specializing in Google Sheets templates, tax prep, bookkeeping, and personal finance.
+Generate 10 high-save, high-click Pinterest topic ideas for this product:
 
 - Product Name: ${product.product_title}
 - Core Benefit / Angle: ${product.decision_angle}
@@ -66,13 +66,14 @@ Perform deep keyword research and generate 10 high-intent Pinterest search phras
 - Pinterest Board: ${boardInfo.board_name}
 
 Rules:
-1. Each keyword must be a natural, high-intent Pinterest search query (3–6 words, no hashtags, no keyword stuffing).
-2. Each decision_angle must be a calm, specific, outcome-focused hook (1 short sentence, max 95 chars).
-3. Include a short seasonal_trend_tag (e.g., "Tax Season", "Year-End Prep", "Monthly Reset", "Evergreen", "Q1 Planning").
-4. Return ONLY valid JSON: an array of 10 objects with keys "keyword", "decision_angle", and "seasonal_trend_tag".
+1. "keyword": Write a crisp, high-intent Pinterest search phrase (2 to 5 words max, max 38 characters, Title Case, no hashtags) that fits cleanly inside a pin headline (e.g., "Freelance Tax Write-Offs", "1099 Expense Tracker", "Monthly Cash Flow Sheet").
+2. Emphasize SAVE-WORTHY angles: checklists, deduction lists, tax deadlines, category breakdowns, and formula shortcuts people bookmark for later.
+3. "decision_angle": Write 1 punchy, specific sentence (max 85 characters) highlighting a concrete benefit or curiosity hook that makes viewers save the pin or click to copy the Google Sheet.
+4. "seasonal_trend_tag": Use a short tag like "Tax Season", "Year-End Prep", "Quarterly Taxes", "Monthly Reset", or "Evergreen".
+5. Return ONLY valid JSON: an array of 10 objects with keys "keyword", "decision_angle", and "seasonal_trend_tag".
 `;
 
-  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GEMINI_API_KEY}`;
+  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`;
   const maxAttempts = 4;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -126,12 +127,17 @@ async function main() {
   });
   const rows = prodRes.data.values || [];
 
-  // 2. Read existing Keywords!A2:A to determine next Keyword_ID (KW-001, KW-002...)
+  // 2. Read existing Keywords!A2:B to determine next Keyword_ID and avoid duplicates
   const kwRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SHEET_ID,
-    range: "Keywords!A2:A",
+    range: "Keywords!A2:B",
   });
-  let nextKwNum = (kwRes.data.values || []).length + 1;
+  const existingKwRows = kwRes.data.values || [];
+  let nextKwNum = existingKwRows.length + 1;
+
+  const seenKeywords = new Set(
+    existingKwRows.map((r) => (r[1] || "").trim().toLowerCase()).filter(Boolean)
+  );
 
   const liveProducts = [];
   const newKeywordRows = [];
@@ -169,20 +175,25 @@ async function main() {
     // 3. Generate deep keywords for any LIVE product where Col L (Keywords_Generated) is FALSE
     if (!kwGenerated && product.product_title) {
       const boardInfo = TOPIC_MAP[topicId] || TOPIC_MAP["tax-prep-checklists"];
-      console.log(`Generating 10 keywords via Gemini for ${product.product_id} (${product.product_title})...`);
+      console.log(`Generating 10 save-focused keywords via Gemini for ${product.product_id} (${product.product_title})...`);
 
       const ideas = await generateKeywordsWithGemini(product, boardInfo);
 
       for (const item of ideas) {
+        const cleanKw = (item.keyword || "").trim();
+        if (!cleanKw || seenKeywords.has(cleanKw.toLowerCase())) continue;
+
+        seenKeywords.add(cleanKw.toLowerCase());
         const kwId = `KW-${String(nextKwNum++).padStart(3, "0")}`;
+
         newKeywordRows.push([
-          kwId,                                         // Col A: Keyword_ID
-          (item.keyword || "").trim(),                  // Col B: Keyword
-          boardInfo.board_name,                         // Col C: Board_Name
+          kwId,                                                   // Col A: Keyword_ID
+          cleanKw,                                                // Col B: Keyword
+          boardInfo.board_name,                                   // Col C: Board_Name
           (item.decision_angle || product.decision_angle).trim(), // Col D: Decision_Angle
-          boardInfo.landing_page_url,                   // Col E: Landing_Page_URL
-          (item.seasonal_trend_tag || "Evergreen").trim(), // Col F: Seasonal_Trend_Tag
-          "Active",                                     // Col G: Status
+          boardInfo.landing_page_url,                             // Col E: Landing_Page_URL
+          (item.seasonal_trend_tag || "Evergreen").trim(),        // Col F: Seasonal_Trend_Tag
+          "Active",                                               // Col G: Status
         ]);
       }
 
