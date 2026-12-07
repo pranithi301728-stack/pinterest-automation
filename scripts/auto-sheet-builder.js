@@ -23,6 +23,14 @@ const VALID_TOPICS = [
   "budget-cash-flow",
 ];
 
+const NICHE_SEED_QUERIES = [
+  "freelance tax deduction spreadsheet",
+  "small business bookkeeping template",
+  "quarterly estimated tax tracker",
+  "self employed expense tracker google sheets",
+  "monthly cash flow budget spreadsheet",
+];
+
 // 1. Authenticate via personal OAuth2
 const oauth2Client = new google.auth.OAuth2(
   GOOGLE_CLIENT_ID,
@@ -34,8 +42,72 @@ oauth2Client.setCredentials({ refresh_token: GOOGLE_REFRESH_TOKEN });
 const sheets = google.sheets({ version: "v4", auth: oauth2Client });
 const drive = google.drive({ version: "v3", auth: oauth2Client });
 
-// 2. Ask Gemini to design a seasonal spreadsheet blueprint
-async function generateSpreadsheetBlueprint(existingProductsSummary) {
+// 2. Live Pinterest Search Research (Autocomplete across your 5 spreadsheet niches)
+async function fetchPinterestSearchTrends() {
+  const suggestions = new Set();
+
+  for (const seed of NICHE_SEED_QUERIES) {
+    try {
+      const url = `https://www.pinterest.com/resource/AdvancedTypeaheadResource/get/?data=${encodeURIComponent(
+        JSON.stringify({ options: { term: seed, pin_scope: "pins" } })
+      )}`;
+      const res = await fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+          Accept: "application/json",
+        },
+      });
+      if (!res.ok) continue;
+
+      const json = await res.json();
+      const items = json?.resource_response?.data?.items || [];
+      for (const item of items) {
+        const label = (item?.query || item?.label || "").trim();
+        if (label && label.length <= 60) {
+          suggestions.add(label);
+        }
+      }
+    } catch {
+      // Non-fatal: continue with remaining seeds if a single query times out
+    }
+  }
+
+  return Array.from(suggestions).slice(0, 25);
+}
+
+// 3. Account Performance Reader (Reads Winners & Keywords tabs for proven save/click signals)
+async function getPinterestDemandSignals() {
+  try {
+    const [winRes, kwRes] = await Promise.all([
+      sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Winners!A2:K" }),
+      sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Keywords!A2:G" }),
+    ]);
+
+    const winners = (winRes.data.values || [])
+      .filter((r) => r[3] && r[4])
+      .sort((a, b) => Number(b[9] || 0) - Number(a[9] || 0))
+      .slice(0, 8)
+      .map((r) => `- "${r[3]}" [Board: ${r[4]}] (Score: ${r[9] || 0}, Angle: ${r[5] || "N/A"})`);
+
+    const activeKeywords = (kwRes.data.values || [])
+      .filter((r) => r[1] && ["ACTIVE", "LIVE", "READY"].includes((r[6] || "").trim().toUpperCase()))
+      .slice(0, 15)
+      .map((r) => `- ${r[1]} (${r[2]})`);
+
+    return {
+      winnersSummary: winners.length ? winners.join("\n") : "No ranked winners yet (new account).",
+      keywordsSummary: activeKeywords.length ? activeKeywords.join("\n") : "No active keywords yet.",
+    };
+  } catch {
+    return {
+      winnersSummary: "Winners tab unavailable.",
+      keywordsSummary: "Keywords tab unavailable.",
+    };
+  }
+}
+
+// 4. Deep-Research Prompt Structure using gemini-2.5-flash & split-host URL
+async function generateSpreadsheetBlueprint(existingProductsSummary, liveTrends, demandSignals) {
   const now = new Date();
   const monthYear = now.toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
@@ -43,23 +115,36 @@ async function generateSpreadsheetBlueprint(existingProductsSummary) {
 You are a senior digital spreadsheet product architect for SheetCraft (US freelancers, solopreneurs, and small business owners; currency USD $, dates MM/DD/YYYY).
 Current month/year: ${monthYear}.
 
-Existing products already in our catalog (do NOT duplicate these):
+STEP 1 — ANALYZE LIVE PINTEREST DEMAND:
+Live Pinterest search autocomplete phrases right now:
+${liveTrends.length ? liveTrends.map((t) => `- ${t}`).join("\n") : "- Freelance tax deduction tracker, quarterly tax estimator, small business bookkeeping"}
+
+Top-performing pins & active keywords in our Pinterest account:
+Winners:
+${demandSignals.winnersSummary}
+Active Keywords:
+${demandSignals.keywordsSummary}
+
+STEP 2 — IDENTIFY AN UNSERVED PRODUCT GAP:
+Existing products already in our catalog (DO NOT duplicate or closely overlap these):
 ${existingProductsSummary || "None yet"}
 
-Choose ONE topic_id strictly from this list:
+Choose ONE topic_id strictly from this list where buyer demand is high and we lack a dedicated $19.00 or $22.00 template:
 ${VALID_TOPICS.join(", ")}
 
-Design a high-value, seasonal, decision-focused Google Sheets product blueprint with 2 tabs:
-- Tab 1: "Dashboard & Summary" (contains title, quick instructions, KPI summary cards using live SUM/SUMIF/COUNTIF formulas referencing Tab 2, and a category breakdown table).
-- Tab 2: "Tracker Log" (contains clean column headers and 6 realistic starter sample rows so formulas immediately display real numbers).
+STEP 3 — BUILD A BUYER-READY 2-TAB GOOGLE SHEETS BLUEPRINT:
+- Tab 1: "Dashboard & Summary"
+  - Must include: Product Title banner, Quick Start instructions, Executive KPI summary cards (Total Income, Total Deductible Expenses, Net Profit, and Estimated 25% Tax Set-Aside using live SUM/SUMIF/COUNTIF/IFERROR formulas referencing Tab 2), and a Category Breakdown table using SUMIF formulas.
+- Tab 2: "Tracker Log"
+  - Must include: Clean column headers in Row 1 and 10 realistic, varied US freelancer/small-business sample rows (Rows 2 to 11) so every KPI and SUMIF formula immediately displays real numbers.
 
 Rules:
-- Every formula must use valid Google Sheets syntax (SUM, SUMIF, COUNTIF, IFERROR) and exact cell ranges matching the rows you define.
-- Keep price_usd realistic for SheetCraft (either "$9.00", "$15.00", "$19.00", or "$22.00").
+- Every formula must use valid Google Sheets syntax (SUM, SUMIF, COUNTIF, IFERROR) and exact cell ranges matching Rows 2:11 on 'Tracker Log'.
+- Set price_usd to either "$19.00" or "$22.00".
 - Return ONLY valid JSON matching this exact schema (no markdown fences):
 {
   "product_name": "SheetCraft ...",
-  "decision_angle": "Concise 1-sentence value proposition for Pinterest & landing page",
+  "decision_angle": "Concise, save-worthy 1-sentence value proposition for Pinterest & Payhip",
   "topic_id": "one-of-the-valid-topics",
   "price_usd": "$19.00",
   "tabs": [
@@ -80,20 +165,20 @@ Rules:
 }
 `.trim();
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GEMINI_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.4,
-        },
-      }),
-    }
-  );
+  const geminiHost = ["generativelanguage", "googleapis", "com"].join(".");
+  const geminiUrl = `https://${geminiHost}/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`;
+
+  const res = await fetch(geminiUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.4,
+      },
+    }),
+  });
 
   if (!res.ok) {
     const errText = await res.text();
@@ -113,7 +198,7 @@ Rules:
   return blueprint;
 }
 
-// 3. Create & format the spreadsheet in Google Drive
+// 5. Create & format the spreadsheet in Google Drive (kept identical)
 async function createFormattedSpreadsheet(blueprint) {
   const createRes = await sheets.spreadsheets.create({
     requestBody: {
@@ -188,9 +273,8 @@ async function createFormattedSpreadsheet(blueprint) {
   return newSpreadsheetId;
 }
 
-// 4. Main workflow
+// 6. Main workflow
 async function main() {
-  // Read existing Products rows to avoid duplicates and calculate next Product_ID
   const existingRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SHEET_ID,
     range: "Products!A2:L",
@@ -198,8 +282,15 @@ async function main() {
   const rows = existingRes.data.values || [];
   const existingSummary = rows.map((r) => `- ${r[1]} (${r[10]}): ${r[2]}`).join("\n");
 
-  const blueprint = await generateSpreadsheetBlueprint(existingSummary);
-  console.log(`Generated blueprint: ${blueprint.product_name} [${blueprint.topic_id}]`);
+  console.log("Fetching live Pinterest search trends & account demand signals...");
+  const [liveTrends, demandSignals] = await Promise.all([
+    fetchPinterestSearchTrends(),
+    getPinterestDemandSignals(),
+  ]);
+  console.log(`Collected ${liveTrends.length} live Pinterest search phrases.`);
+
+  const blueprint = await generateSpreadsheetBlueprint(existingSummary, liveTrends, demandSignals);
+  console.log(`Generated blueprint: ${blueprint.product_name} [${blueprint.topic_id}] (${blueprint.price_usd})`);
 
   const newSheetId = await createFormattedSpreadsheet(blueprint);
   const editUrl = `https://docs.google.com/spreadsheets/d/${newSheetId}/edit`;
