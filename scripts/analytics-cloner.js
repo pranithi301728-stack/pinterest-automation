@@ -158,8 +158,21 @@ async function main() {
     const isEligible48h = nowMs - postedMs >= fortyEightHoursMs;
     if (!isEligible48h) continue;
 
-    const { impressions, outboundClicks, saves } = await fetchPinAnalytics(accessToken, pinId);
-    const weightedScore = outboundClicks * 2 + saves * 4;
+    // 1. Crash-proof pin loop: skip deleted or unindexed pins instead of aborting
+    let metrics;
+    try {
+      metrics = await fetchPinAnalytics(accessToken, pinId);
+    } catch (err) {
+      console.warn(`Skipping pin ${pinId} (${queueId}): ${err.message}`);
+      continue;
+    }
+
+    const { impressions, outboundClicks, saves } = metrics;
+
+    // 2. Impression tie-breaker (+ impressions * 0.01) for early warm-up ranking
+    const weightedScore = Number(
+      (outboundClicks * 2 + saves * 4 + impressions * 0.01).toFixed(2)
+    );
 
     eligiblePins.push({
       queueId,
@@ -208,13 +221,13 @@ async function main() {
     });
   }
 
-  // Sort by Weighted_Score descending and keep Top 5 for Winners!A2:K6
-  const top5 = [...eligiblePins]
+  // 3. Sort by Weighted_Score descending and keep Top 8 for Winners!A2:K9
+  const top8 = [...eligiblePins]
     .sort((a, b) => b.weightedScore - a.weightedScore)
-    .slice(0, 5);
+    .slice(0, 8);
 
   const weekOf = getWeekOfMonday(new Date());
-  const winnerRows = top5.map((p, index) => [
+  const winnerRows = top8.map((p, index) => [
     index + 1,
     weekOf,
     p.pinId,
