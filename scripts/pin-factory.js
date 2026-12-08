@@ -3,7 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { google } from "googleapis";
 
-const SHEET_ID = process.env.GOOGLE_SHEET_ID;
+const SHEET_ID = process.env.GOOGLE_SHEET_ID || process.env.SHEET_ID;
 const MAX_WEEKLY_PINS = Number(process.env.MAX_WEEKLY_PINS || 18);
 const SITE_BASE_URL = (
   process.env.SITE_BASE_URL || "https://cloudflare-pages.pranithi301728.workers.dev"
@@ -21,6 +21,11 @@ const BOARD_ID_MAP = {
   "Tax Deduction Spreadsheets": "232005886993345054",
   "Tax Prep Checklists": "232005886993345048",
 };
+
+const ID_TO_BOARD_NAME = Object.entries(BOARD_ID_MAP).reduce((acc, [name, id]) => {
+  if (!acc[id]) acc[id] = name;
+  return acc;
+}, {});
 
 function getAuthClient() {
   const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN } = process.env;
@@ -77,6 +82,15 @@ function slugify(value = "") {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+}
+
+function normalizePinId(raw) {
+  if (raw === undefined || raw === null) return "";
+  const str = String(raw).trim();
+  if (/^\d+(\.\d+)?e\+\d+$/i.test(str)) {
+    return Number(str).toLocaleString("fullwide", { useGrouping: false });
+  }
+  return str;
 }
 
 function normalizeLandingUrl(rawUrl, boardName) {
@@ -255,8 +269,34 @@ function buildPinSvg({ templateId, boardName, title, angle, keyword }) {
   </svg>`;
 }
 
+function buildQueueLookup(existingQueue) {
+  const byQueueId = new Map();
+  const byPinId = new Map();
+
+  for (let i = 1; i < existingQueue.length; i++) {
+    const row = existingQueue[i] || [];
+    const queueId = String(row[0] || "").trim().toLowerCase();
+    const pinId = normalizePinId(row[11]);
+    const item = {
+      queueId: String(row[0] || "").trim(),
+      pinTitle: String(row[1] || "").trim(),
+      boardName: String(row[4] || "").trim(),
+      decisionAngle: String(row[5] || "").trim(),
+      utmUrl: String(row[6] || "").trim(),
+      templateId: String(row[7] || "").trim(),
+      pinId,
+      boardId: String(row[12] || "").trim(),
+    };
+
+    if (queueId) byQueueId.set(queueId, item);
+    if (pinId) byPinId.set(pinId, item);
+  }
+
+  return { byQueueId, byPinId };
+}
+
 async function main() {
-  if (!SHEET_ID) throw new Error("Missing GOOGLE_SHEET_ID");
+  if (!SHEET_ID) throw new Error("Missing GOOGLE_SHEET_ID or SHEET_ID");
 
   const auth = getAuthClient();
   const sheets = google.sheets({ version: "v4", auth });
@@ -264,7 +304,7 @@ async function main() {
   const [kwRes, winRes, queueRes] = await Promise.all([
     sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Keywords!A2:G" }),
     sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Winners!A2:K" }),
-    sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Queue!A2:M" }),
+    sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Queue!A1:M" }),
   ]);
 
   const keywordRows = (kwRes.data.values || [])
@@ -283,25 +323,55 @@ async function main() {
     throw new Error("No active rows found in Keywords tab (Status = ACTIVE/LIVE/READY).");
   }
 
+  const existingQueue = queueRes.data.values || [];
+  const { byQueueId, byPinId } = buildQueueLookup(existingQueue);
+
+  // GA4 Winners!A2:K columns:
+  // A (0): Rank, B (1): Queue_ID, C (2): Pin_ID, D (3): Board_ID, E (4): Template_ID,
+  // F (5): Sessions_30d, G (6): Engaged_Sessions_30d, H (7): Conversions_30d,
+  // I (8): Weighted_Score, J (9): Destination_UTM_URL, K (10): Synced_At
   const winnerRows = (winRes.data.values || [])
-    .map((r, idx) => ({
-      sheetRow: idx + 2,
-      rank: Number(r[0] || 999),
-      weekOf: (r[1] || "").trim(),
-      pinId: (r[2] || "").trim(),
-      pinTitle: (r[3] || "").trim(),
-      boardName: (r[4] || "").trim(),
-      decisionAngle: (r[5] || "").trim(),
-      destinationUtmUrl: (r[6] || "").trim(),
-      weightedScore: Number(r[9] || 0),
-      cloneCount: Number(r[10] || 0),
-    }))
-    .filter((r) => r.pinId && r.boardName)
+    .map((r, idx) => {
+      const rank = Number(r[0] || idx + 1);
+      const queueId = String(r[1] || "").trim();
+      const pinId = normalizePinId(r[2]);
+      const boardId = String(r[3] || "").trim();
+      const templateId = String(r[4] || "").trim();
+      const weightedScore = Number(r[8] || 0);
+      const destinationUtmUrl = String(r[9] || "").trim();
+
+      const qMeta =
+        (queueId && byQueueId.get(queueId.toLowerCase())) ||
+        (pinId && byPinId.get(pinId)) ||
+        null;
+
+      const resolvedBoardName =
+        (qMeta && qMeta.boardName) ||
+        ID_TO_BOARD_NAME[boardId] ||
+        "";
+
+      return {
+        sheetRow: idx + 2,
+        rank,
+        queueId,
+        pinId,
+        boardId,
+        boardName: resolvedBoardName,
+        pinTitle: (qMeta && qMeta.pinTitle) || resolvedBoardName,
+        decisionAngle:
+          (qMeta && qMeta.decisionAngle) ||
+          `Proven ${resolvedBoardName || "spreadsheet"} pin driving engaged visits`,
+        templateId,
+        weightedScore,
+        destinationUtmUrl: destinationUtmUrl || (qMeta && qMeta.utmUrl) || "",
+        cloneCount: 0,
+      };
+    })
+    .filter((r) => (r.pinId || r.queueId) && r.boardName && r.weightedScore > 0)
     .sort((a, b) => b.weightedScore - a.weightedScore)
     .slice(0, 5);
 
-  const existingQueue = queueRes.data.values || [];
-  let nextNum = existingQueue.length + 1;
+  let nextNum = Math.max(existingQueue.length, 1);
 
   const hasWinners = winnerRows.length > 0;
   const cloneTarget = hasWinners ? Math.round(MAX_WEEKLY_PINS * 0.6) : 0;
@@ -315,6 +385,12 @@ async function main() {
       win.destinationUtmUrl ? win.destinationUtmUrl.split("?")[0] : "",
       win.boardName
     );
+    const tplIdx = TEMPLATES.indexOf(win.templateId);
+    const nextTemplate =
+      tplIdx >= 0
+        ? TEMPLATES[(tplIdx + i + 1) % TEMPLATES.length]
+        : TEMPLATES[(i + 1) % TEMPLATES.length];
+
     jobs.push({
       mode: "clone",
       winnerRow: win,
@@ -322,7 +398,7 @@ async function main() {
       boardName: win.boardName,
       decisionAngle: win.decisionAngle,
       baseUrl,
-      templateId: TEMPLATES[(i + win.cloneCount + 1) % TEMPLATES.length],
+      templateId: nextTemplate,
     });
   }
 
@@ -344,7 +420,6 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
 
   const newQueueRows = [];
-  const cloneCountUpdates = new Map();
 
   for (const job of jobs) {
     const queueId = `Q-${dateFolder.replace(/-/g, "")}-${String(nextNum++).padStart(3, "0")}`;
@@ -396,11 +471,6 @@ async function main() {
       "",
       boardId,
     ]);
-
-    if (job.winnerRow) {
-      const prev = cloneCountUpdates.get(job.winnerRow.sheetRow) ?? job.winnerRow.cloneCount;
-      cloneCountUpdates.set(job.winnerRow.sheetRow, prev + 1);
-    }
   }
 
   await sheets.spreadsheets.values.append({
@@ -410,21 +480,12 @@ async function main() {
     requestBody: { values: newQueueRows },
   });
 
-  for (const [sheetRow, updatedCount] of cloneCountUpdates.entries()) {
-    await sheets.spreadsheets.values.update({
-      spreadsheetId: SHEET_ID,
-      range: `Winners!K${sheetRow}`,
-      valueInputOption: "USER_ENTERED",
-      requestBody: { values: [[updatedCount]] },
-    });
-  }
-
   console.log(
-    `Generated ${newQueueRows.length} pins (${cloneTarget} clones, ${freshTarget} seed/fresh) in pins/${dateFolder}.`
+    `Generated ${newQueueRows.length} pins (${cloneTarget} clones, ${freshTarget} seed/fresh) in ${outDir}`
   );
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error("pin-factory failed:", err);
   process.exit(1);
 });
