@@ -217,7 +217,8 @@ Rules:
 }
 `.trim();
 
-  const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
   const maxAttempts = 4;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
