@@ -5,6 +5,15 @@ import { google } from "googleapis";
 
 const SHEET_ID = process.env.GOOGLE_SHEET_ID || process.env.SHEET_ID;
 const MAX_WEEKLY_PINS = Number(process.env.MAX_WEEKLY_PINS || 18);
+
+// A pin must reach this score (from the GA4 sync file) before we copy it.
+// 1 visit = 1 point, 1 engaged visit = 4 points, so 10 is about 3 engaged visits.
+const MIN_WINNER_SCORE = Number(process.env.MIN_WINNER_SCORE || 10);
+// The most copies we make of any single winning pin in one run.
+const MAX_CLONES_PER_WINNER = 3;
+// Longest pin title we allow (Pinterest cuts long titles, and the image fits about 72 characters).
+const MAX_TITLE_LENGTH = 60;
+
 const SITE_BASE_URL = (
   process.env.SITE_BASE_URL || "https://cloudflare-pages.pranithi301728.workers.dev"
 ).replace(/\/$/, "");
@@ -22,10 +31,29 @@ const BOARD_ID_MAP = {
   "Tax Prep Checklists": "232005886993345048",
 };
 
+// Where each board's landing page lives on your site (/assets/<topic>/).
+const BOARD_TOPIC_PATH = {
+  "tax prep checklists": "tax-prep-checklists",
+  "small business bookkeeping": "small-business-bookkeeping",
+  "freelance expense trackers": "freelance-expense-trackers",
+  "tax deduction spreadsheets": "tax-deduction-spreadsheets",
+  "personal budget & cash flow": "budget-cash-flow",
+  "personal budget & cash flow templates": "budget-cash-flow",
+};
+
 const ID_TO_BOARD_NAME = Object.entries(BOARD_ID_MAP).reduce((acc, [name, id]) => {
   if (!acc[id]) acc[id] = name;
   return acc;
 }, {});
+
+const BOARD_LOOKUP = new Map(
+  Object.entries(BOARD_ID_MAP).map(([name, id]) => [name.toLowerCase(), { name, id }])
+);
+
+// Finds a board by name (ignores capital letters and extra spaces). Returns null if unknown.
+function findBoard(boardName) {
+  return BOARD_LOOKUP.get(String(boardName || "").trim().toLowerCase()) || null;
+}
 
 function getAuthClient() {
   const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN } = process.env;
@@ -87,14 +115,15 @@ function slugify(value = "") {
 function normalizePinId(raw) {
   if (raw === undefined || raw === null) return "";
   const str = String(raw).trim();
-  if (/^\d+(\.\d+)?e\+\d+$/i.test(str)) {
-    return Number(str).toLocaleString("fullwide", { useGrouping: false });
-  }
+  // Something like 2.32E+17 means Google Sheets already rounded the ID, so the real
+  // number is lost. Return "" instead of guessing a wrong number.
+  if (/^\d+(\.\d+)?e\+\d+$/i.test(str)) return "";
   return str;
 }
 
 function normalizeLandingUrl(rawUrl, boardName) {
-  const fallbackPath = `/${slugify(boardName)}/`;
+  const topicPath = BOARD_TOPIC_PATH[String(boardName || "").trim().toLowerCase()];
+  const fallbackPath = topicPath ? `/assets/${topicPath}/` : "/";
   let urlStr = (rawUrl || "").trim() || `${SITE_BASE_URL}${fallbackPath}`;
   if (urlStr.includes("yourdomain.com")) {
     urlStr = urlStr.replace(/https?:\/\/yourdomain\.com/i, SITE_BASE_URL);
@@ -106,7 +135,13 @@ function normalizeLandingUrl(rawUrl, boardName) {
 }
 
 function buildUtmUrl(baseUrl, { boardName, queueId, templateId, mode }) {
-  const url = new URL(baseUrl);
+  let url;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    console.warn(`Bad landing page URL "${baseUrl}". Using the home page instead.`);
+    url = new URL(`${SITE_BASE_URL}/`);
+  }
   url.searchParams.set("utm_source", "pinterest");
   url.searchParams.set("utm_medium", "organic");
   url.searchParams.set("utm_campaign", slugify(boardName || "general"));
@@ -115,40 +150,92 @@ function buildUtmUrl(baseUrl, { boardName, queueId, templateId, mode }) {
   return url.toString();
 }
 
+// Used only for older winners that have no keyword saved in Queue column N.
 function extractCleanTopic(rawTitle, boardName) {
   const cleaned = String(rawTitle || "")
-    .replace(/^(How to Handle|A Practical|Stop Losing Track:|Copy This|Clean|Simple)\s+/i, "")
-    .replace(/\((Free Google Sheet|Auto-Formulas)\)/i, "")
+    .replace(
+      /^(How to Handle|A Practical|Stop Losing Track:|Copy This|Clean|Simple|Start Here:|Save This:|Start|Easy)\s+/i,
+      ""
+    )
+    .replace(/\s*\((Free Google Sheet|Auto-Formulas|Auto-Totals|Copy the Google Sheet)\)\s*$/i, "")
+    .replace(
+      /\s+(Without Spreadsheet Stress|Setup You Can Start Today|System for Solo Builders|Checklist for Solo Builders|Made Simple|Template)$/i,
+      ""
+    )
     .split(":")[0]
     .trim();
   return cleaned || boardName || "Spreadsheet Template";
 }
 
+const SMALL_WORDS = new Set([
+  "a", "an", "and", "as", "at", "but", "by", "for", "in", "of", "on", "or", "the", "to", "vs",
+]);
+
+// "freelance tax prep checklist" -> "Freelance Tax Prep Checklist"
+function toTitleCase(str = "") {
+  return String(str)
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w, i) => (i > 0 && SMALL_WORDS.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
+}
+
+// The pin text adds its own "Free" wording, so remove a leading "free" from the keyword.
+function stripLeadingFree(str = "") {
+  return String(str).trim().replace(/^free\s+/i, "");
+}
+
+// Cuts text at a whole word, never in the middle of one.
+function truncateAtWord(str, maxLen) {
+  const text = String(str || "").trim();
+  if (text.length <= maxLen) return text;
+  const cut = text.slice(0, maxLen);
+  const lastSpace = cut.lastIndexOf(" ");
+  const base = lastSpace > 20 ? cut.slice(0, lastSpace) : cut;
+  return base.replace(/[\s:,\-–—(]+$/, "");
+}
+
+// Takes the first title that fits. The last one in the list is the plain keyword.
+function pickTitle(candidates, maxLen = MAX_TITLE_LENGTH) {
+  for (const candidate of candidates) {
+    if (candidate.length <= maxLen) return candidate;
+  }
+  return truncateAtWord(candidates[candidates.length - 1], maxLen);
+}
+
 function buildNaturalCopy({ keyword, boardName, decisionAngle, isClone, index = 0 }) {
-  const cleanKw = (keyword || boardName || "Spreadsheet Template").trim();
-  const capKw = cleanKw.charAt(0).toUpperCase() + cleanKw.slice(1);
+  const rawKw = (keyword || boardName || "Spreadsheet Template").trim();
+  const plainKw = stripLeadingFree(rawKw) || rawKw;
+  const capKw = toTitleCase(plainKw);
+  const lowerKw = plainKw.toLowerCase();
   const cleanAngle = (decisionAngle || "").trim().replace(/[.!]+$/, "");
 
+  // Avoid saying the same word twice, like "Google Sheets ... (Free Google Sheet)" or "Simple ... Made Simple".
+  const freeSheetTag = /google sheet/i.test(capKw) ? "Free Template" : "Free Google Sheet";
+  const easyTag = /^(simple|easy)\b/i.test(capKw) ? "Step by Step" : "Made Simple";
+
   const seedTitles = [
-    `${capKw} Template (Free Google Sheet)`,
-    `5-Min ${capKw} System for Solo Builders`,
-    `${capKw} Checklist: Catch Every Write-Off`,
-    `Start ${capKw} Without Spreadsheet Stress`,
+    [`${capKw} (${freeSheetTag})`, capKw],
+    [`${capKw}: Simple 5-Minute Setup`, capKw],
+    [`Start Here: ${capKw}`, capKw],
+    [easyTag === "Made Simple" ? `${capKw} Made Simple` : `${capKw}: Step by Step`, capKw],
   ];
 
   const cloneTitles = [
-    `Copy This ${capKw} Sheet (Auto-Totals)`,
-    `${capKw} Cheat Sheet + Ready Template`,
-    `Clean ${capKw} Tracker That Saves Hours`,
-    `Easy ${capKw} Setup Before Deadlines Hit`,
+    [`${capKw} (Copy the Google Sheet)`, capKw],
+    [`${capKw}: Auto-Totals Included`, capKw],
+    [`Save This: ${capKw}`, capKw],
+    [`${capKw}: Ready-to-Copy Sheet`, capKw],
   ];
 
   const openers = [
     cleanAngle
-      ? `${cleanAngle}. Save this pin as a quick reference or open the template to customize your numbers.`
-      : `Keep ${cleanKw.toLowerCase()} organized in one clean tab. Save this pin for later or tap to get the sheet.`,
-    `Skip messy manual math—this pre-built layout handles ${cleanKw.toLowerCase()} totals automatically. Click through to copy your template.`,
-    `Everything you need to track ${cleanKw.toLowerCase()} without expensive software. Save for later or grab the starter sheet now.`,
+      ? `${capKw}: ${cleanAngle}. Save this pin as a quick reference or open the template to customize your numbers.`
+      : `Keep ${lowerKw} organized in one clean tab. Save this pin for later or tap to get the sheet.`,
+    `Skip messy manual math—this pre-built layout handles ${lowerKw} totals automatically. Click through to copy your template.`,
+    `Everything you need for ${lowerKw} without expensive software. Save for later or grab the starter sheet now.`,
   ];
 
   const closers = [
@@ -158,11 +245,13 @@ function buildNaturalCopy({ keyword, boardName, decisionAngle, isClone, index = 
   ];
 
   const titlePool = isClone ? cloneTitles : seedTitles;
-  const pinTitle = titlePool[index % titlePool.length].slice(0, 75);
-  const pinDescription = `${openers[index % openers.length]} ${closers[(index + 1) % closers.length]}`
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 480);
+  const pinTitle = pickTitle(titlePool[index % titlePool.length]);
+  const pinDescription = truncateAtWord(
+    `${openers[index % openers.length]} ${closers[(index + 1) % closers.length]}`
+      .replace(/\s+/g, " ")
+      .trim(),
+    480
+  );
 
   return { pinTitle, pinDescription };
 }
@@ -269,6 +358,7 @@ function buildPinSvg({ templateId, boardName, title, angle, keyword }) {
   </svg>`;
 }
 
+// Reads the Queue tab (columns A to N). Column N holds the keyword each pin was made from.
 function buildQueueLookup(existingQueue) {
   const byQueueId = new Map();
   const byPinId = new Map();
@@ -286,6 +376,7 @@ function buildQueueLookup(existingQueue) {
       templateId: String(row[7] || "").trim(),
       pinId,
       boardId: String(row[12] || "").trim(),
+      keyword: String(row[13] || "").trim(),
     };
 
     if (queueId) byQueueId.set(queueId, item);
@@ -293,6 +384,29 @@ function buildQueueLookup(existingQueue) {
   }
 
   return { byQueueId, byPinId };
+}
+
+// Counts how many pins each keyword already has, so the least-used keywords go first.
+// Older rows have no keyword in column N, so for them we look for the keyword inside the pin title.
+function buildKeywordUsage(existingQueue, keywordRows) {
+  const usage = new Map();
+  const bump = (kw) => usage.set(kw, (usage.get(kw) || 0) + 1);
+
+  for (let i = 1; i < existingQueue.length; i++) {
+    const row = existingQueue[i] || [];
+    const recorded = String(row[13] || "").trim().toLowerCase();
+    if (recorded) {
+      bump(recorded);
+      continue;
+    }
+    const title = String(row[1] || "").toLowerCase();
+    if (!title) continue;
+    for (const k of keywordRows) {
+      const kw = k.keyword.toLowerCase();
+      if (title.includes(kw)) bump(kw);
+    }
+  }
+  return usage;
 }
 
 async function main() {
@@ -304,27 +418,39 @@ async function main() {
   const [kwRes, winRes, queueRes] = await Promise.all([
     sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Keywords!A2:G" }),
     sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Winners!A2:K" }),
-    sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Queue!A1:M" }),
+    sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Queue!A1:N" }),
   ]);
 
-  const keywordRows = (kwRes.data.values || [])
+  const activeKeywordRows = (kwRes.data.values || [])
     .map((r) => ({
       keywordId: (r[0] || "").trim(),
       keyword: (r[1] || "").trim(),
       boardName: (r[2] || "").trim(),
       decisionAngle: (r[3] || "").trim(),
       landingPageUrl: (r[4] || "").trim(),
-      seasonalTag: (r[5] || "").trim(),
       status: (r[6] || "").trim().toUpperCase(),
     }))
     .filter((r) => r.keyword && ["ACTIVE", "LIVE", "READY"].includes(r.status));
 
+  // Skip keywords whose board name we do not know, instead of sending them to the wrong board.
+  const keywordRows = activeKeywordRows.filter((r) => {
+    if (findBoard(r.boardName)) return true;
+    console.warn(`Skipping keyword "${r.keyword}" (${r.keywordId}): unknown board "${r.boardName}"`);
+    return false;
+  });
+
   if (!keywordRows.length) {
-    throw new Error("No active rows found in Keywords tab (Status = ACTIVE/LIVE/READY).");
+    throw new Error("No usable rows in Keywords tab (Status = ACTIVE/LIVE/READY with a known board).");
   }
 
   const existingQueue = queueRes.data.values || [];
   const { byQueueId, byPinId } = buildQueueLookup(existingQueue);
+
+  // Least-used keywords first. Keywords with the same count keep their order in the sheet.
+  const usage = buildKeywordUsage(existingQueue, keywordRows);
+  keywordRows.sort(
+    (a, b) => (usage.get(a.keyword.toLowerCase()) || 0) - (usage.get(b.keyword.toLowerCase()) || 0)
+  );
 
   // GA4 Winners!A2:K columns:
   // A (0): Rank, B (1): Queue_ID, C (2): Pin_ID, D (3): Board_ID, E (4): Template_ID,
@@ -351,31 +477,48 @@ async function main() {
         "";
 
       return {
-        sheetRow: idx + 2,
         rank,
         queueId,
         pinId,
         boardId,
         boardName: resolvedBoardName,
         pinTitle: (qMeta && qMeta.pinTitle) || resolvedBoardName,
+        keyword: (qMeta && qMeta.keyword) || "",
         decisionAngle:
           (qMeta && qMeta.decisionAngle) ||
           `Proven ${resolvedBoardName || "spreadsheet"} pin driving engaged visits`,
         templateId,
         weightedScore,
         destinationUtmUrl: destinationUtmUrl || (qMeta && qMeta.utmUrl) || "",
-        cloneCount: 0,
       };
     })
-    .filter((r) => (r.pinId || r.queueId) && r.boardName && r.weightedScore > 0)
+    // A pin only counts as a winner once its score reaches MIN_WINNER_SCORE.
+    .filter(
+      (r) =>
+        (r.pinId || r.queueId) &&
+        r.boardName &&
+        findBoard(r.boardName) &&
+        r.weightedScore >= MIN_WINNER_SCORE
+    )
     .sort((a, b) => b.weightedScore - a.weightedScore)
     .slice(0, 5);
 
-  let nextNum = Math.max(existingQueue.length, 1);
+  // Next queue number = highest number already used + 1 (safe even if you delete rows).
+  let nextNum = 1;
+  for (let i = 1; i < existingQueue.length; i++) {
+    const n = parseInt(String((existingQueue[i] || [])[0] || "").split("-").pop(), 10);
+    if (!Number.isNaN(n) && n >= nextNum) nextNum = n + 1;
+  }
 
   const hasWinners = winnerRows.length > 0;
-  const cloneTarget = hasWinners ? Math.round(MAX_WEEKLY_PINS * 0.6) : 0;
+  const cloneTarget = hasWinners
+    ? Math.min(Math.round(MAX_WEEKLY_PINS * 0.6), winnerRows.length * MAX_CLONES_PER_WINNER)
+    : 0;
   const freshTarget = MAX_WEEKLY_PINS - cloneTarget;
+
+  console.log(
+    `Winners with score >= ${MIN_WINNER_SCORE}: ${winnerRows.length}. Plan: ${cloneTarget} copies of winners, ${freshTarget} fresh pins.`
+  );
 
   const jobs = [];
 
@@ -393,8 +536,7 @@ async function main() {
 
     jobs.push({
       mode: "clone",
-      winnerRow: win,
-      keyword: extractCleanTopic(win.pinTitle, win.boardName),
+      keyword: win.keyword || extractCleanTopic(win.pinTitle, win.boardName),
       boardName: win.boardName,
       decisionAngle: win.decisionAngle,
       baseUrl,
@@ -406,7 +548,6 @@ async function main() {
     const kw = keywordRows[i % keywordRows.length];
     jobs.push({
       mode: "seed",
-      winnerRow: null,
       keyword: kw.keyword,
       boardName: kw.boardName,
       decisionAngle: kw.decisionAngle,
@@ -420,12 +561,19 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
 
   const newQueueRows = [];
+  const pinsPerBoard = {};
 
   for (const job of jobs) {
+    const board = findBoard(job.boardName);
+    if (!board) {
+      console.warn(`Skipping pin for "${job.keyword}": unknown board "${job.boardName}"`);
+      continue;
+    }
+
     const queueId = `Q-${dateFolder.replace(/-/g, "")}-${String(nextNum++).padStart(3, "0")}`;
     const { pinTitle, pinDescription } = buildNaturalCopy({
       keyword: job.keyword,
-      boardName: job.boardName,
+      boardName: board.name,
       decisionAngle: job.decisionAngle,
       isClone: job.mode === "clone",
       index: newQueueRows.length,
@@ -433,7 +581,7 @@ async function main() {
 
     const svg = buildPinSvg({
       templateId: job.templateId,
-      boardName: job.boardName,
+      boardName: board.name,
       title: pinTitle,
       angle: job.decisionAngle,
       keyword: job.keyword,
@@ -441,27 +589,28 @@ async function main() {
 
     const relPngPath = `pins/${dateFolder}/${queueId}.png`;
     const absPngPath = path.join(process.cwd(), relPngPath);
-    await sharp(Buffer.from(svg)).png({ quality: 92 }).toFile(absPngPath);
+    await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(absPngPath);
 
     const imageUrl = GITHUB_REPOSITORY
       ? `https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_BRANCH}/${relPngPath}`
       : relPngPath;
 
     const destinationUtmUrl = buildUtmUrl(job.baseUrl, {
-      boardName: job.boardName,
+      boardName: board.name,
       queueId,
       templateId: job.templateId,
       mode: job.mode,
     });
 
-    const boardId = BOARD_ID_MAP[job.boardName] || "232005886993345053";
+    pinsPerBoard[board.name] = (pinsPerBoard[board.name] || 0) + 1;
 
+    // Columns A to N. Keep "FALSE" as text: the Make.com filter checks for the text FALSE.
     newQueueRows.push([
       queueId,
       pinTitle,
       pinDescription,
       imageUrl,
-      job.boardName,
+      board.name,
       job.decisionAngle,
       destinationUtmUrl,
       job.templateId,
@@ -469,13 +618,19 @@ async function main() {
       "FALSE",
       "",
       "",
-      boardId,
+      board.id,
+      job.keyword,
     ]);
+  }
+
+  if (!newQueueRows.length) {
+    console.log("No pins were generated, so nothing was added to the Queue.");
+    return;
   }
 
   await sheets.spreadsheets.values.append({
     spreadsheetId: SHEET_ID,
-    range: "Queue!A:M",
+    range: "Queue!A:N",
     valueInputOption: "RAW",
     requestBody: { values: newQueueRows },
   });
@@ -483,6 +638,7 @@ async function main() {
   console.log(
     `Generated ${newQueueRows.length} pins (${cloneTarget} clones, ${freshTarget} seed/fresh) in ${outDir}`
   );
+  console.log("Pins per board:", JSON.stringify(pinsPerBoard));
 }
 
 main().catch((err) => {
