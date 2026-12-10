@@ -53,7 +53,7 @@ async function fetchSheetValues(accessToken, range) {
 async function overwriteSheetValues(accessToken, range, values) {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     SHEET_ID
-  )}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
+  )}/values/${encodeURIComponent(range)}?valueInputOption=RAW`;
 
   const res = await fetch(url, {
     method: "PUT",
@@ -139,9 +139,8 @@ async function fetchGa4PinterestReport(accessToken) {
 function normalizePinId(raw) {
   if (raw === undefined || raw === null) return "";
   const str = String(raw).trim();
-  if (/^\d+(\.\d+)?e\+\d+$/i.test(str)) {
-    return Number(str).toLocaleString("fullwide", { useGrouping: false });
-  }
+  // 2.32E+17 means Sheets already rounded the ID, so the real number is lost. Return blank instead of a wrong guess.
+  if (/^\d+(\.\d+)?e\+\d+$/i.test(str)) return "";
   return str;
 }
 
@@ -276,14 +275,16 @@ async function run() {
     ]),
   ];
 
-  await Promise.all([
-    clearSheetValues(accessToken, "Analytics!A1:J100"),
-    clearSheetValues(accessToken, "Winners!A1:K20"),
-  ]);
-
+    // Write the new data first. If this fails, the old data stays in place.
   await Promise.all([
     overwriteSheetValues(accessToken, "Analytics!A1", analyticsRows),
     overwriteSheetValues(accessToken, "Winners!A1", winnersRows),
+  ]);
+
+  // Then clear only the old rows below the new data.
+  await Promise.all([
+    clearSheetValues(accessToken, `Analytics!A${analyticsRows.length + 1}:J1000`),
+    clearSheetValues(accessToken, `Winners!A${winnersRows.length + 1}:K100`),
   ]);
 
   console.log(
