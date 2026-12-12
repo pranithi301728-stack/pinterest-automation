@@ -2,7 +2,7 @@ name: Sunday Catalog Sync & Pin Factory
 
 on:
   schedule:
-    - cron: '0 2 * * 0' # Every Sunday
+    - cron: '0 2 * * 0' # Every Sunday at 02:00 UTC (07:30 AM IST)
   workflow_dispatch:
     inputs:
       max_weekly_pins:
@@ -47,6 +47,7 @@ jobs:
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
           SITE_CONFIG_PATH: ../website/site-config.json
         run: node scripts/catalog-sync.js
 
@@ -59,8 +60,11 @@ jobs:
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GOOGLE_SHEET_ID: ${{ secrets.SHEET_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
           MAX_WEEKLY_PINS: ${{ github.event.inputs.max_weekly_pins || '18' }}
-          SITE_BASE_URL: "https://workers.dev"
+          SITE_BASE_URL: "https://cloudflare-pages.pranithi301728.workers.dev/"
         run: node scripts/pin-factory.js
 
       - name: Commit & push site-config.json to website repo
@@ -75,6 +79,6 @@ jobs:
         working-directory: automation
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@://github.com"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
           git add pins/
           git diff --staged --quiet || (git commit -m "chore(pins): generate weekly batch" && git push)
