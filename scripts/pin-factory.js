@@ -22,6 +22,63 @@ const GITHUB_BRANCH = process.env.GITHUB_REF_NAME || "main";
 
 const TEMPLATES = ["TPL-01", "TPL-02", "TPL-03", "TPL-04"];
 
+const PALETTES = {
+  forest: {
+    pageBg: "#f0fdf4",
+    cardBg: "#ffffff",
+    cardBorder: "#bbf7d0",
+    primary: "#14532d",
+    accent: "#15803d",
+    badgeBg: "#dcfce7",
+    badgeText: "#166534",
+    softPanelBg: "#f8fafc",
+    softPanelBorder: "#e2e8f0",
+    ink: "#0f172a",
+    mutedInk: "#334155",
+  },
+  navy: {
+    pageBg: "#eff6ff",
+    cardBg: "#ffffff",
+    cardBorder: "#bfdbfe",
+    primary: "#1e3a8a",
+    accent: "#1d4ed8",
+    badgeBg: "#dbeafe",
+    badgeText: "#1e40af",
+    softPanelBg: "#f8fafc",
+    softPanelBorder: "#e2e8f0",
+    ink: "#0f172a",
+    mutedInk: "#334155",
+  },
+  teal: {
+    pageBg: "#f0fdfa",
+    cardBg: "#ffffff",
+    cardBorder: "#99f6e4",
+    primary: "#134e4a",
+    accent: "#0f766e",
+    badgeBg: "#ccfbf1",
+    badgeText: "#115e59",
+    softPanelBg: "#f8fafc",
+    softPanelBorder: "#e2e8f0",
+    ink: "#0f172a",
+    mutedInk: "#334155",
+  },
+  amber: {
+    pageBg: "#fffbeb",
+    cardBg: "#ffffff",
+    cardBorder: "#fde68a",
+    primary: "#78350f",
+    accent: "#b45309",
+    badgeBg: "#fef3c7",
+    badgeText: "#92400e",
+    softPanelBg: "#fffdf7",
+    softPanelBorder: "#fde68a",
+    ink: "#0f172a",
+    mutedInk: "#334155",
+  },
+};
+
+const VALID_PALETTE_KEYS = Object.keys(PALETTES);
+
 const BOARD_ID_MAP = {
   "Freelance Expense Trackers": "232005886993345053",
   "Personal Budget & Cash Flow": "232005886993345055",
@@ -157,7 +214,10 @@ function extractCleanTopic(rawTitle, boardName) {
       /^(How to Handle|A Practical|Stop Losing Track:|Copy This|Clean|Simple|Start Here:|Save This:|Start|Easy)\s+/i,
       ""
     )
-    .replace(/\s*\((Free Google Sheet|Auto-Formulas|Auto-Totals|Copy the Google Sheet)\)\s*$/i, "")
+    .replace(
+      /\s*\((Free Google Sheet|Google Sheet Template|Auto-Formulas|Auto-Totals|Copy the Google Sheet)\)\s*$/i,
+      ""
+    )
     .replace(
       /\s+(Without Spreadsheet Stress|Setup You Can Start Today|System for Solo Builders|Checklist for Solo Builders|Made Simple|Template)$/i,
       ""
@@ -182,9 +242,27 @@ function toTitleCase(str = "") {
     .join(" ");
 }
 
-// The pin text adds its own "Free" wording, so remove a leading "free" from the keyword.
+// Remove leading "free" so titles don't duplicate or violate paid product rules.
 function stripLeadingFree(str = "") {
   return String(str).trim().replace(/^free\s+/i, "");
+}
+
+// Remove standalone "free" references when isPaid is true.
+function stripFreeWords(str = "") {
+  return String(str)
+    .replace(/\(\s*free\b[^)]*\)/gi, "")
+    .replace(/\bfree\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,.:;!?])/g, "$1")
+    .trim();
+}
+
+// Remove immediate duplicate consecutive words (e.g., "Sheet Sheet" -> "Sheet").
+function deduplicateAdjacentWords(str = "") {
+  return String(str)
+    .replace(/\b([a-z0-9]+)\s+\1\b/gi, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 // Cuts text at a whole word, never in the middle of one.
@@ -193,7 +271,7 @@ function truncateAtWord(str, maxLen) {
   if (text.length <= maxLen) return text;
   const cut = text.slice(0, maxLen);
   const lastSpace = cut.lastIndexOf(" ");
-  const base = lastSpace > 20 ? cut.slice(0, lastSpace) : cut;
+  const base = lastSpace > 12 ? cut.slice(0, lastSpace) : cut;
   return base.replace(/[\s:,\-–—(]+$/, "");
 }
 
@@ -205,19 +283,84 @@ function pickTitle(candidates, maxLen = MAX_TITLE_LENGTH) {
   return truncateAtWord(candidates[candidates.length - 1], maxLen);
 }
 
-function buildNaturalCopy({ keyword, boardName, decisionAngle, isClone, index = 0 }) {
+function sanitizeCopyItem(rawItem, job, index) {
+  const fallback = buildNaturalCopy({
+    keyword: job.keyword,
+    boardName: job.boardName,
+    decisionAngle: job.decisionAngle,
+    isClone: job.mode === "clone",
+    isPaid: job.isPaid,
+    index,
+  });
+
+  let pinTitle = String(rawItem?.pinTitle || "").trim() || fallback.pinTitle;
+  let pinDescription = String(rawItem?.pinDescription || "").trim() || fallback.pinDescription;
+  let ctaText = String(rawItem?.ctaText || "").trim() || fallback.ctaText;
+
+  if (job.isPaid) {
+    pinTitle = stripFreeWords(pinTitle) || fallback.pinTitle;
+    pinDescription = stripFreeWords(pinDescription) || fallback.pinDescription;
+    ctaText = stripFreeWords(ctaText) || fallback.ctaText;
+  }
+
+  pinTitle = truncateAtWord(toTitleCase(deduplicateAdjacentWords(pinTitle)), MAX_TITLE_LENGTH);
+  if (!pinTitle) pinTitle = fallback.pinTitle;
+
+  pinDescription = truncateAtWord(pinDescription.replace(/\s+/g, " ").trim(), 450);
+  if (pinDescription.length < 180) {
+    pinDescription = fallback.pinDescription;
+  }
+
+  ctaText = truncateAtWord(ctaText.replace(/\s+/g, " ").trim(), 30);
+  if (!ctaText) ctaText = fallback.ctaText;
+
+  const rawBullets = Array.isArray(rawItem?.imageBullets) ? rawItem.imageBullets : [];
+  const cleanBullets = rawBullets
+    .map((b) => {
+      let text = String(b || "").replace(/^[✓•\-*]+\s*/, "").trim();
+      if (job.isPaid) text = stripFreeWords(text);
+      return truncateAtWord(text, 41);
+    })
+    .filter(Boolean)
+    .slice(0, 3);
+
+  while (cleanBullets.length < 3) {
+    cleanBullets.push(fallback.imageBullets[cleanBullets.length]);
+  }
+
+  const rawPalette = String(rawItem?.palette || "").trim().toLowerCase();
+  const palette = VALID_PALETTE_KEYS.includes(rawPalette) ? rawPalette : fallback.palette;
+
+  return {
+    pinTitle,
+    pinDescription,
+    imageBullets: cleanBullets,
+    ctaText,
+    palette,
+  };
+}
+
+function buildNaturalCopy({ keyword, boardName, decisionAngle, isClone, isPaid = false, index = 0 }) {
   const rawKw = (keyword || boardName || "Spreadsheet Template").trim();
   const plainKw = stripLeadingFree(rawKw) || rawKw;
-  const capKw = toTitleCase(plainKw);
-  const lowerKw = plainKw.toLowerCase();
-  const cleanAngle = (decisionAngle || "").trim().replace(/[.!]+$/, "");
+  const capKw = toTitleCase(deduplicateAdjacentWords(isPaid ? stripFreeWords(plainKw) : plainKw));
+  const lowerKw = capKw.toLowerCase();
+  const cleanAngle = (isPaid ? stripFreeWords(decisionAngle || "") : (decisionAngle || ""))
+    .trim()
+    .replace(/[.!]+$/, "");
 
-  // Avoid saying the same word twice, like "Google Sheets ... (Free Google Sheet)" or "Simple ... Made Simple".
-  const freeSheetTag = /google sheet/i.test(capKw) ? "Free Template" : "Free Google Sheet";
+  const sheetTag = isPaid
+    ? /google sheet/i.test(capKw)
+      ? "Pro Template"
+      : "Google Sheet Template"
+    : /google sheet/i.test(capKw)
+      ? "Free Template"
+      : "Free Google Sheet";
+
   const easyTag = /^(simple|easy)\b/i.test(capKw) ? "Step by Step" : "Made Simple";
 
   const seedTitles = [
-    [`${capKw} (${freeSheetTag})`, capKw],
+    [`${capKw} (${sheetTag})`, capKw],
     [`${capKw}: Simple 5-Minute Setup`, capKw],
     [`Start Here: ${capKw}`, capKw],
     [easyTag === "Made Simple" ? `${capKw} Made Simple` : `${capKw}: Step by Step`, capKw],
@@ -227,22 +370,28 @@ function buildNaturalCopy({ keyword, boardName, decisionAngle, isClone, index = 
     [`${capKw} (Copy the Google Sheet)`, capKw],
     [`${capKw}: Auto-Totals Included`, capKw],
     [`Save This: ${capKw}`, capKw],
-    [`${capKw}: Ready-to-Copy Sheet`, capKw],
+    [`${capKw}: Ready-to-Use Sheet`, capKw],
   ];
 
   const openers = [
     cleanAngle
-      ? `${capKw}: ${cleanAngle}. Save this pin as a quick reference or open the template to customize your numbers.`
-      : `Keep ${lowerKw} organized in one clean tab. Save this pin for later or tap to get the sheet.`,
-    `Skip messy manual math—this pre-built layout handles ${lowerKw} totals automatically. Click through to copy your template.`,
-    `Everything you need for ${lowerKw} without expensive software. Save for later or grab the starter sheet now.`,
+      ? `${capKw}: ${cleanAngle}. Save this pin for quick tax & bookkeeping reference or open the Google Sheets template to customize your numbers.`
+      : `Keep ${lowerKw} organized in one clean spreadsheet tab. Save this pin for later or tap to get the Google Sheets template.`,
+    `Skip messy manual math—this pre-built Google Sheets layout handles ${lowerKw} totals and expense tracking automatically. Click through to open your template.`,
+    `Everything you need for ${lowerKw} and small business bookkeeping without expensive monthly software. Save for later or grab the ready-to-use sheet now.`,
   ];
 
-  const closers = [
-    "Built for Google Sheets so you can duplicate, edit, and stay ready all year.",
-    "Designed for calm weekly check-ins that take only a few minutes.",
-    "Instant Google Sheets access with pre-built formulas and clear categories.",
-  ];
+  const closers = isPaid
+    ? [
+        "Built for Google Sheets so you can duplicate, customize, and stay audit-ready all year. Tap to get instant access.",
+        "Designed for calm weekly check-ins that take only a few minutes. Click through to download your template.",
+        "Instant Google Sheets access with pre-built formulas and clear tax categories. Get your copy today.",
+      ]
+    : [
+        "Built for Google Sheets so you can duplicate, edit, and stay ready all year. Tap to grab your free starter sheet.",
+        "Designed for calm weekly check-ins that take only a few minutes. Click through for free template access.",
+        "Instant Google Sheets access with pre-built formulas and clear categories. Get your free copy now.",
+      ];
 
   const titlePool = isClone ? cloneTitles : seedTitles;
   const pinTitle = pickTitle(titlePool[index % titlePool.length]);
@@ -250,17 +399,230 @@ function buildNaturalCopy({ keyword, boardName, decisionAngle, isClone, index = 
     `${openers[index % openers.length]} ${closers[(index + 1) % closers.length]}`
       .replace(/\s+/g, " ")
       .trim(),
-    480
+    450
   );
 
-  return { pinTitle, pinDescription };
+  const imageBullets = isPaid
+    ? [
+        "Save-Worthy Checklist & Auto-Totals",
+        "Instant Google Sheets Copy Included",
+        "Ready to Use in Under 10 Minutes",
+      ]
+    : [
+        "Free Starter Checklist & Auto-Totals",
+        "Instant Google Sheets Copy (No App)",
+        "Ready to Use in Under 10 Minutes",
+      ];
+
+  const ctaText = isPaid
+    ? truncateAtWord("Get Full Google Sheet →", 30)
+    : truncateAtWord("Get Free Template →", 30);
+
+  const palette = VALID_PALETTE_KEYS[index % VALID_PALETTE_KEYS.length];
+
+  return { pinTitle, pinDescription, imageBullets, ctaText, palette };
 }
 
-function buildPinSvg({ templateId, boardName, title, angle, keyword }) {
+function buildBatchPrompt(jobs) {
+  const jobList = jobs.map((j, idx) => ({
+    index: idx,
+    keyword: j.keyword,
+    boardName: j.boardName,
+    decisionAngle: j.decisionAngle,
+    isPaid: j.isPaid,
+    mode: j.mode,
+  }));
+
+  return `
+You are a senior Pinterest SEO & conversion copywriter for SheetCraft (Google Sheets templates for US freelancers, solopreneurs, and small business owners).
+Generate conversion-focused Pinterest copy and visual settings for ALL ${jobs.length} pin jobs below in ONE batch.
+
+JOBS INPUT (JSON):
+${JSON.stringify(jobList, null, 2)}
+
+STRICT RULES FOR EVERY PIN OBJECT:
+1. "pinTitle": Strictly <= 60 characters, Title Case, high buyer intent, NO duplicate/repeated words.
+   - CRITICAL: If "isPaid" is true, NEVER use the word "Free" anywhere in pinTitle, pinDescription, imageBullets, or ctaText.
+   - If "isPaid" is false, you may highlight "Free" naturally without repeating it.
+2. "pinDescription": 250 to 450 characters of natural US buyer SEO copy incorporating 2 to 3 related search terms (e.g., Google Sheets template, bookkeeping, tax write-offs, expense tracker, cash flow) and ending with a clear call to action.
+3. "imageBullets": Array of exactly 3 custom, topic-specific benefit bullets tailored to that job's keyword/board, each strictly under 42 characters (no leading checkmarks or bullets).
+4. "ctaText": Strictly <= 30 characters button label with "→" at the end (e.g., "Get Full Template →" for paid, "Get Free Starter Sheet →" for free).
+5. "palette": Choose the best fitting visual color palette strictly from: "forest", "navy", "teal", or "amber".
+
+Return ONLY valid JSON matching this exact root object schema (with ${jobs.length} items in "pins", in the exact same order as the input jobs):
+{
+  "pins": [
+    {
+      "pinTitle": "...",
+      "pinDescription": "...",
+      "imageBullets": ["...", "...", "..."],
+      "ctaText": "...",
+      "palette": "forest"
+    }
+  ]
+}
+`.trim();
+}
+
+async function callGeminiBatch(prompt) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY is missing");
+
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.5,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 250)}`);
+  }
+
+  const data = await res.json();
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) throw new Error("Gemini returned empty text");
+  return JSON.parse(rawText);
+}
+
+async function callGroqBatch(prompt) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new Error("GROQ_API_KEY is missing");
+
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: "llama-3.3-70b-versatile",
+      response_format: { type: "json_object" },
+      temperature: 0.5,
+      messages: [
+        {
+          role: "system",
+          content: "You are a Pinterest SEO copywriter. Always output valid JSON matching the requested schema.",
+        },
+        { role: "user", content: prompt },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Groq HTTP ${res.status}: ${errText.slice(0, 250)}`);
+  }
+
+  const data = await res.json();
+  const rawText = data?.choices?.[0]?.message?.content;
+  if (!rawText) throw new Error("Groq returned empty content");
+  return JSON.parse(rawText);
+}
+
+async function callOpenRouterBatch(prompt) {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) throw new Error("OPENROUTER_API_KEY is missing");
+
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+      "HTTP-Referer": SITE_BASE_URL,
+      "X-Title": "SheetCraft Pin Factory",
+    },
+    body: JSON.stringify({
+      model: "openrouter/free",
+      response_format: { type: "json_object" },
+      temperature: 0.5,
+      messages: [
+        {
+          role: "system",
+          content: "You are a Pinterest SEO copywriter. Always output valid JSON matching the requested schema.",
+        },
+        { role: "user", content: prompt },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`OpenRouter HTTP ${res.status}: ${errText.slice(0, 250)}`);
+  }
+
+  const data = await res.json();
+  const rawText = data?.choices?.[0]?.message?.content;
+  if (!rawText) throw new Error("OpenRouter returned empty content");
+  return JSON.parse(rawText);
+}
+
+// 3-Tier Free AI Batch Generator: Gemini -> Groq -> OpenRouter -> Local Fallback
+async function generateBatchPinCopy(jobs) {
+  if (!jobs.length) return [];
+
+  const prompt = buildBatchPrompt(jobs);
+  const providers = [
+    { name: "Gemini (gemini-2.5-flash)", fn: () => callGeminiBatch(prompt) },
+    { name: "Groq (llama-3.3-70b-versatile)", fn: () => callGroqBatch(prompt) },
+    { name: "OpenRouter (openrouter/free)", fn: () => callOpenRouterBatch(prompt) },
+  ];
+
+  for (const provider of providers) {
+    try {
+      console.log(`Requesting batch pin copy from ${provider.name} for ${jobs.length} job(s)...`);
+      const result = await provider.fn();
+      const pins = Array.isArray(result?.pins) ? result.pins : Array.isArray(result) ? result : null;
+      if (!pins || pins.length === 0) {
+        throw new Error("Response JSON did not contain a non-empty 'pins' array");
+      }
+      console.log(`Batch pin copy generated via ${provider.name} (${pins.length}/${jobs.length} items).`);
+      return jobs.map((job, idx) => sanitizeCopyItem(pins[idx] || {}, job, idx));
+    } catch (err) {
+      console.warn(`${provider.name} failed (${err.message}); falling back to next tier...`);
+    }
+  }
+
+  console.warn("All 3 AI tiers failed or lacked API keys; using local buildNaturalCopy() fallback.");
+  return jobs.map((job, idx) =>
+    buildNaturalCopy({
+      keyword: job.keyword,
+      boardName: job.boardName,
+      decisionAngle: job.decisionAngle,
+      isClone: job.mode === "clone",
+      isPaid: job.isPaid,
+      index: idx,
+    })
+  );
+}
+
+function buildPinSvg({ templateId, boardName, title, angle, keyword, imageBullets, ctaText, palette }) {
+  const theme = PALETTES[palette] || PALETTES.forest;
   const titleLines = wrapText(title, 24, 3);
   const angleLines = wrapText(angle, 36, 2);
   const badgeText = escapeXml((boardName || "SHEETCRAFT").toUpperCase());
   const keywordTag = escapeXml(keyword || "Google Sheets Template");
+  const safeCta = escapeXml(ctaText || "Open Template Sheet →");
+
+  const bullets = (Array.isArray(imageBullets) ? imageBullets : []).slice(0, 3);
+  while (bullets.length < 3) {
+    bullets.push("Ready-to-Use Google Sheets Template");
+  }
+  const b0 = escapeXml(bullets[0]);
+  const b1 = escapeXml(bullets[1]);
+  const b2 = escapeXml(bullets[2]);
 
   const titleSvg = titleLines
     .map((line, idx) => `<tspan x="80" dy="${idx === 0 ? 0 : 76}">${escapeXml(line)}</tspan>`)
@@ -272,88 +634,84 @@ function buildPinSvg({ templateId, boardName, title, angle, keyword }) {
 
   if (templateId === "TPL-02") {
     return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
-      <rect width="1000" height="1500" fill="#f8fafc"/>
-      <rect width="1000" height="580" fill="#14532d"/>
-      <rect x="80" y="72" width="480" height="48" rx="24" fill="#bbf7d0"/>
-      <text x="320" y="103" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="#14532d" text-anchor="middle">${badgeText}</text>
+      <rect width="1000" height="1500" fill="${theme.pageBg}"/>
+      <rect width="1000" height="580" fill="${theme.primary}"/>
+      <rect x="80" y="72" width="480" height="48" rx="24" fill="${theme.badgeBg}"/>
+      <text x="320" y="103" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
       <text x="80" y="205" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="#ffffff">${titleSvg}</text>
-      <rect x="65" y="510" width="870" height="765" rx="28" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
-      <text x="80" y="585" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="600" fill="#334155">${angleSvg}</text>
-      <line x1="80" y1="710" x2="920" y2="710" stroke="#e2e8f0" stroke-width="2"/>
-      <text x="115" y="785" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#15803d">✓ Save-Worthy Checklist &amp; Auto-Totals</text>
-      <text x="115" y="850" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#15803d">✓ Instant Google Sheets Copy (No App Needed)</text>
-      <text x="115" y="915" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#15803d">✓ Ready to Use in Under 10 Minutes</text>
-      <rect x="115" y="1035" width="770" height="98" rx="18" fill="#15803d"/>
-      <text x="500" y="1096" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">Get Free Template &amp; Checklist →</text>
+      <rect x="65" y="510" width="870" height="765" rx="28" fill="${theme.cardBg}" stroke="${theme.softPanelBorder}" stroke-width="3"/>
+      <text x="80" y="585" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="600" fill="${theme.mutedInk}">${angleSvg}</text>
+      <line x1="80" y1="710" x2="920" y2="710" stroke="${theme.softPanelBorder}" stroke-width="2"/>
+      <text x="115" y="785" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">✓ ${b0}</text>
+      <text x="115" y="850" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">✓ ${b1}</text>
+      <text x="115" y="915" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">✓ ${b2}</text>
+      <rect x="115" y="1035" width="770" height="98" rx="18" fill="${theme.accent}"/>
+      <text x="500" y="1096" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
       <text x="500" y="1420" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#475569" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
     </svg>`;
   }
 
   if (templateId === "TPL-03") {
     return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
-      <rect width="1000" height="1500" fill="#ffffff"/>
-      <rect x="0" y="0" width="1000" height="18" fill="#15803d"/>
-      <text x="80" y="92" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="800" fill="#15803d">${badgeText}</text>
-      <text x="80" y="175" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="#0f172a">${titleSvg}</text>
-      <text x="80" y="475" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="#475569">${angleSvg}</text>
-      <rect x="80" y="610" width="840" height="535" rx="22" fill="#f0fdf4" stroke="#86efac" stroke-width="3"/>
-      <rect x="80" y="610" width="840" height="68" rx="22" fill="#166534"/>
-      <text x="120" y="654" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Category</text>
-      <text x="480" y="654" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Status</text>
-      <text x="720" y="654" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Total</text>
-      <line x1="80" y1="775" x2="920" y2="775" stroke="#bbf7d0" stroke-width="2"/>
-      <line x1="80" y1="870" x2="920" y2="870" stroke="#bbf7d0" stroke-width="2"/>
-      <line x1="80" y1="965" x2="920" y2="965" stroke="#bbf7d0" stroke-width="2"/>
-      <text x="120" y="740" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#0f172a">Income &amp; Payout Log</text>
-      <text x="480" y="740" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#15803d">Auto-Sum</text>
-      <text x="720" y="740" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#0f172a">$12,450</text>
-      <text x="120" y="835" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#0f172a">Business Write-Offs</text>
-      <text x="480" y="835" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#15803d">Verified</text>
-      <text x="720" y="835" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#0f172a">$3,890</text>
-      <text x="120" y="930" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#0f172a">Net Profit &amp; Tax Reserve</text>
-      <text x="480" y="930" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#15803d">Ready</text>
-      <text x="720" y="930" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#0f172a">$8,560</text>
-      <text x="120" y="1055" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#166534">+ Full Editable Formula Sheet &amp; Deduction Categories Inside</text>
-      <rect x="80" y="1205" width="840" height="98" rx="18" fill="#15803d"/>
-      <text x="500" y="1266" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">Open Full Template Sheet →</text>
+      <rect width="1000" height="1500" fill="${theme.cardBg}"/>
+      <rect x="0" y="0" width="1000" height="18" fill="${theme.accent}"/>
+      <text x="80" y="92" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="800" fill="${theme.accent}">${badgeText}</text>
+      <text x="80" y="175" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
+      <text x="80" y="475" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="${theme.mutedInk}">${angleSvg}</text>
+      <rect x="80" y="610" width="840" height="535" rx="22" fill="${theme.pageBg}" stroke="${theme.cardBorder}" stroke-width="3"/>
+      <rect x="80" y="610" width="840" height="68" rx="22" fill="${theme.primary}"/>
+      <text x="120" y="654" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Highlight</text>
+      <text x="690" y="654" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Status</text>
+      <line x1="80" y1="775" x2="920" y2="775" stroke="${theme.cardBorder}" stroke-width="2"/>
+      <line x1="80" y1="870" x2="920" y2="870" stroke="${theme.cardBorder}" stroke-width="2"/>
+      <line x1="80" y1="965" x2="920" y2="965" stroke="${theme.cardBorder}" stroke-width="2"/>
+      <text x="120" y="740" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="600" fill="${theme.ink}">${b0}</text>
+      <text x="690" y="740" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.accent}">Auto-Sum</text>
+      <text x="120" y="835" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="600" fill="${theme.ink}">${b1}</text>
+      <text x="690" y="835" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.accent}">Built-In</text>
+      <text x="120" y="930" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="600" fill="${theme.ink}">${b2}</text>
+      <text x="690" y="930" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.accent}">Ready</text>
+      <text x="120" y="1055" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.primary}">+ Editable Google Sheets Formulas &amp; Clean Dashboard</text>
+      <rect x="80" y="1205" width="840" height="98" rx="18" fill="${theme.accent}"/>
+      <text x="500" y="1266" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
       <text x="500" y="1420" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#64748b" text-anchor="middle">SheetCraft Spreadsheets</text>
     </svg>`;
   }
 
   if (templateId === "TPL-04") {
     return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
-      <rect width="1000" height="1500" fill="#fefce8"/>
-      <rect x="55" y="55" width="890" height="1390" rx="32" fill="#ffffff" stroke="#fde047" stroke-width="4"/>
-      <rect x="95" y="102" width="460" height="48" rx="24" fill="#dcfce7"/>
-      <text x="325" y="133" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="#166534" text-anchor="middle">${badgeText}</text>
-      <text x="80" y="220" font-family="Arial, Helvetica, sans-serif" font-size="60" font-weight="800" fill="#0f172a">${titleSvg}</text>
-      <text x="80" y="510" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="#475569">${angleSvg}</text>
-      <rect x="95" y="655" width="810" height="110" rx="18" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
-      <text x="130" y="720" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#0f172a">1. Click link &amp; copy sheet in one step</text>
-      <rect x="95" y="790" width="810" height="110" rx="18" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
-      <text x="130" y="855" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#0f172a">2. Log income, bills &amp; write-offs cleanly</text>
-      <rect x="95" y="925" width="810" height="110" rx="18" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
-      <text x="130" y="990" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#0f172a">3. Save pin &amp; check automatic totals anytime</text>
-      <rect x="95" y="1135" width="810" height="98" rx="18" fill="#166534"/>
-      <text x="500" y="1196" font-family="Arial, Helvetica, sans-serif" font-size="33" font-weight="700" fill="#ffffff" text-anchor="middle">Grab Your Copy Now →</text>
+      <rect width="1000" height="1500" fill="${theme.pageBg}"/>
+      <rect x="55" y="55" width="890" height="1390" rx="32" fill="${theme.cardBg}" stroke="${theme.cardBorder}" stroke-width="4"/>
+      <rect x="95" y="102" width="460" height="48" rx="24" fill="${theme.badgeBg}"/>
+      <text x="325" y="133" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
+      <text x="80" y="220" font-family="Arial, Helvetica, sans-serif" font-size="60" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
+      <text x="80" y="510" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="${theme.mutedInk}">${angleSvg}</text>
+      <rect x="95" y="655" width="810" height="110" rx="18" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
+      <text x="130" y="720" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="${theme.ink}">1. ${b0}</text>
+      <rect x="95" y="790" width="810" height="110" rx="18" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
+      <text x="130" y="855" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="${theme.ink}">2. ${b1}</text>
+      <rect x="95" y="925" width="810" height="110" rx="18" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
+      <text x="130" y="990" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="${theme.ink}">3. ${b2}</text>
+      <rect x="95" y="1135" width="810" height="98" rx="18" fill="${theme.primary}"/>
+      <text x="500" y="1196" font-family="Arial, Helvetica, sans-serif" font-size="33" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
       <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#64748b" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
     </svg>`;
   }
 
   return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
-    <rect width="1000" height="1500" fill="#f0fdf4"/>
-    <rect x="55" y="55" width="890" height="1390" rx="32" fill="#ffffff" stroke="#bbf7d0" stroke-width="4"/>
-    <rect x="80" y="102" width="480" height="48" rx="24" fill="#dcfce7"/>
-    <text x="320" y="133" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="#166534" text-anchor="middle">${badgeText}</text>
-    <text x="80" y="225" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="#0f172a">${titleSvg}</text>
-    <line x1="80" y1="505" x2="920" y2="505" stroke="#e2e8f0" stroke-width="3"/>
-    <text x="80" y="575" font-family="Arial, Helvetica, sans-serif" font-size="31" fill="#334155">${angleSvg}</text>
-    <rect x="80" y="730" width="840" height="285" rx="22" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
-    <text x="120" y="800" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#15803d">• Save for later &amp; skip messy manual math</text>
-    <text x="120" y="870" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#15803d">• Pre-built formulas &amp; clear categories</text>
-    <text x="120" y="940" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="#15803d">• Built for freelancers &amp; solo builders</text>
-    <rect x="80" y="1115" width="840" height="100" rx="18" fill="#15803d"/>
-    <text x="500" y="1176" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">Get the Free &amp; Paid Templates →</text>
+    <rect width="1000" height="1500" fill="${theme.pageBg}"/>
+    <rect x="55" y="55" width="890" height="1390" rx="32" fill="${theme.cardBg}" stroke="${theme.cardBorder}" stroke-width="4"/>
+    <rect x="80" y="102" width="480" height="48" rx="24" fill="${theme.badgeBg}"/>
+    <text x="320" y="133" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
+    <text x="80" y="225" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
+    <line x1="80" y1="505" x2="920" y2="505" stroke="${theme.softPanelBorder}" stroke-width="3"/>
+    <text x="80" y="575" font-family="Arial, Helvetica, sans-serif" font-size="31" fill="${theme.mutedInk}">${angleSvg}</text>
+    <rect x="80" y="730" width="840" height="285" rx="22" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
+    <text x="120" y="800" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">• ${b0}</text>
+    <text x="120" y="870" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">• ${b1}</text>
+    <text x="120" y="940" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">• ${b2}</text>
+    <rect x="80" y="1115" width="840" height="100" rx="18" fill="${theme.accent}"/>
+    <text x="500" y="1176" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
     <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#64748b" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
   </svg>`;
 }
@@ -387,10 +745,16 @@ function buildQueueLookup(existingQueue) {
 }
 
 // Counts how many pins each keyword already has, so the least-used keywords go first.
-// Older rows have no keyword in column N, so for them we look for the keyword inside the pin title.
+// Uses Column I (timesUsed) when available, plus Queue history fallback.
 function buildKeywordUsage(existingQueue, keywordRows) {
   const usage = new Map();
   const bump = (kw) => usage.set(kw, (usage.get(kw) || 0) + 1);
+
+  for (const k of keywordRows) {
+    if (k.timesUsed > 0) {
+      usage.set(k.keyword.toLowerCase(), k.timesUsed);
+    }
+  }
 
   for (let i = 1; i < existingQueue.length; i++) {
     const row = existingQueue[i] || [];
@@ -416,20 +780,33 @@ async function main() {
   const sheets = google.sheets({ version: "v4", auth });
 
   const [kwRes, winRes, queueRes] = await Promise.all([
-    sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Keywords!A2:G" }),
+    sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Keywords!A2:J" }),
     sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Winners!A2:K" }),
     sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "Queue!A1:N" }),
   ]);
 
+  // Keywords!A2:J columns:
+  // A (0): Keyword_ID, B (1): Keyword, C (2): Board_Name, D (3): Decision_Angle,
+  // E (4): Landing_Page_URL, F (5): Seasonal_Trend_Tag, G (6): Status,
+  // H (7): Product_ID, I (8): Times_Used, J (9): Last_Used
   const activeKeywordRows = (kwRes.data.values || [])
-    .map((r) => ({
-      keywordId: (r[0] || "").trim(),
-      keyword: (r[1] || "").trim(),
-      boardName: (r[2] || "").trim(),
-      decisionAngle: (r[3] || "").trim(),
-      landingPageUrl: (r[4] || "").trim(),
-      status: (r[6] || "").trim().toUpperCase(),
-    }))
+    .map((r, idx) => {
+      const productId = String(r[7] || "").trim();
+      const parsedTimesUsed = parseInt(String(r[8] || "0").trim(), 10);
+      return {
+        sheetRowNum: idx + 2, // 1-based row number in Keywords sheet
+        keywordId: (r[0] || "").trim(),
+        keyword: (r[1] || "").trim(),
+        boardName: (r[2] || "").trim(),
+        decisionAngle: (r[3] || "").trim(),
+        landingPageUrl: (r[4] || "").trim(),
+        status: (r[6] || "").trim().toUpperCase(),
+        productId,
+        isPaid: !productId.toUpperCase().startsWith("PROD-FREE"),
+        timesUsed: Number.isNaN(parsedTimesUsed) ? 0 : parsedTimesUsed,
+        lastUsed: String(r[9] || "").trim(),
+      };
+    })
     .filter((r) => r.keyword && ["ACTIVE", "LIVE", "READY"].includes(r.status));
 
   // Skip keywords whose board name we do not know, instead of sending them to the wrong board.
@@ -442,6 +819,9 @@ async function main() {
   if (!keywordRows.length) {
     throw new Error("No usable rows in Keywords tab (Status = ACTIVE/LIVE/READY with a known board).");
   }
+
+  // Lookup map by lowercase keyword so cloned winners can also inherit Product_ID / isPaid metadata if present
+  const keywordMetaByText = new Map(keywordRows.map((k) => [k.keyword.toLowerCase(), k]));
 
   const existingQueue = queueRes.data.values || [];
   const { byQueueId, byPinId } = buildQueueLookup(existingQueue);
@@ -534,13 +914,18 @@ async function main() {
         ? TEMPLATES[(tplIdx + i + 1) % TEMPLATES.length]
         : TEMPLATES[(i + 1) % TEMPLATES.length];
 
+    const resolvedKeyword = win.keyword || extractCleanTopic(win.pinTitle, win.boardName);
+    const matchedKwRow = keywordMetaByText.get(resolvedKeyword.toLowerCase()) || null;
+
     jobs.push({
       mode: "clone",
-      keyword: win.keyword || extractCleanTopic(win.pinTitle, win.boardName),
+      keyword: resolvedKeyword,
       boardName: win.boardName,
       decisionAngle: win.decisionAngle,
       baseUrl,
       templateId: nextTemplate,
+      isPaid: matchedKwRow ? matchedKwRow.isPaid : true,
+      keywordRow: matchedKwRow,
     });
   }
 
@@ -553,8 +938,13 @@ async function main() {
       decisionAngle: kw.decisionAngle,
       baseUrl: normalizeLandingUrl(kw.landingPageUrl, kw.boardName),
       templateId: TEMPLATES[i % TEMPLATES.length],
+      isPaid: kw.isPaid,
+      keywordRow: kw,
     });
   }
+
+  // Generate copy & palette choices for all prepared jobs in a single batch call before rendering SVGs
+  const generatedCopyList = await generateBatchPinCopy(jobs);
 
   const dateFolder = new Date().toISOString().slice(0, 10);
   const outDir = path.join(process.cwd(), "pins", dateFolder);
@@ -562,29 +952,28 @@ async function main() {
 
   const newQueueRows = [];
   const pinsPerBoard = {};
+  const usedKeywordCounts = new Map(); // sheetRowNum -> { rowMeta, count }
 
-  for (const job of jobs) {
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
     const board = findBoard(job.boardName);
     if (!board) {
       console.warn(`Skipping pin for "${job.keyword}": unknown board "${job.boardName}"`);
       continue;
     }
 
+    const copy = generatedCopyList[i];
     const queueId = `Q-${dateFolder.replace(/-/g, "")}-${String(nextNum++).padStart(3, "0")}`;
-    const { pinTitle, pinDescription } = buildNaturalCopy({
-      keyword: job.keyword,
-      boardName: board.name,
-      decisionAngle: job.decisionAngle,
-      isClone: job.mode === "clone",
-      index: newQueueRows.length,
-    });
 
     const svg = buildPinSvg({
       templateId: job.templateId,
       boardName: board.name,
-      title: pinTitle,
+      title: copy.pinTitle,
       angle: job.decisionAngle,
       keyword: job.keyword,
+      imageBullets: copy.imageBullets,
+      ctaText: copy.ctaText,
+      palette: copy.palette,
     });
 
     const relPngPath = `pins/${dateFolder}/${queueId}.png`;
@@ -604,11 +993,20 @@ async function main() {
 
     pinsPerBoard[board.name] = (pinsPerBoard[board.name] || 0) + 1;
 
+    if (job.keywordRow) {
+      const existingEntry = usedKeywordCounts.get(job.keywordRow.sheetRowNum);
+      if (existingEntry) {
+        existingEntry.count += 1;
+      } else {
+        usedKeywordCounts.set(job.keywordRow.sheetRowNum, { rowMeta: job.keywordRow, count: 1 });
+      }
+    }
+
     // Columns A to N. Keep "FALSE" as text: the Make.com filter checks for the text FALSE.
     newQueueRows.push([
       queueId,
-      pinTitle,
-      pinDescription,
+      copy.pinTitle,
+      copy.pinDescription,
       imageUrl,
       board.name,
       job.decisionAngle,
@@ -634,6 +1032,37 @@ async function main() {
     valueInputOption: "RAW",
     requestBody: { values: newQueueRows },
   });
+
+  // 4. Auto-Rotate Used Drip Keywords (Keywords!G, I, J)
+  if (usedKeywordCounts.size > 0) {
+    const rotationUpdates = [];
+
+    for (const [sheetRowNum, { rowMeta, count }] of usedKeywordCounts.entries()) {
+      const updatedTimesUsed = rowMeta.timesUsed + count;
+      const updatedStatus = updatedTimesUsed >= 1 ? "USED" : rowMeta.status;
+
+      rotationUpdates.push(
+        {
+          range: `Keywords!G${sheetRowNum}`,
+          values: [[updatedStatus]],
+        },
+        {
+          range: `Keywords!I${sheetRowNum}:J${sheetRowNum}`,
+          values: [[updatedTimesUsed, dateFolder]],
+        }
+      );
+    }
+
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: SHEET_ID,
+      requestBody: {
+        valueInputOption: "RAW",
+        data: rotationUpdates,
+      },
+    });
+
+    console.log(`Rotated ${usedKeywordCounts.size} used keyword row(s) in Keywords tab (Status=USED, Times_Used++, Last_Used=${dateFolder}).`);
+  }
 
   console.log(
     `Generated ${newQueueRows.length} pins (${cloneTarget} clones, ${freshTarget} seed/fresh) in ${outDir}`
