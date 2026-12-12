@@ -6,12 +6,20 @@ const {
   GOOGLE_REFRESH_TOKEN,
   SHEET_ID,
   GEMINI_API_KEY,
+  APIFY_TOKEN,
   DRIVE_FOLDER_ID, // Optional: Drive folder ID for new template sheets
 } = process.env;
 
-if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REFRESH_TOKEN || !SHEET_ID || !GEMINI_API_KEY) {
+if (
+  !GOOGLE_CLIENT_ID ||
+  !GOOGLE_CLIENT_SECRET ||
+  !GOOGLE_REFRESH_TOKEN ||
+  !SHEET_ID ||
+  !GEMINI_API_KEY ||
+  !APIFY_TOKEN
+) {
   throw new Error(
-    "Missing required environment variables: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, SHEET_ID, GEMINI_API_KEY"
+    "Missing required environment variables: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, SHEET_ID, GEMINI_API_KEY, APIFY_TOKEN"
   );
 }
 
@@ -25,13 +33,33 @@ const VALID_TOPICS = [
 
 const VALID_PRICES = ["$19.00", "$22.00"];
 
-const NICHE_SEED_QUERIES = [
-  "freelance tax deduction spreadsheet",
-  "small business bookkeeping template",
-  "quarterly estimated tax tracker",
-  "self employed expense tracker google sheets",
-  "monthly cash flow budget spreadsheet",
-];
+const BOARD_SEED_MAP = {
+  "tax-prep-checklists": [
+    "small business tax preparation checklist",
+    "self employed tax prep checklist",
+    "1099 tax filing checklist template",
+  ],
+  "small-business-bookkeeping": [
+    "small business bookkeeping spreadsheet",
+    "simple bookkeeping template google sheets",
+    "llc income and expense tracker",
+  ],
+  "freelance-expense-trackers": [
+    "freelance expense tracker spreadsheet",
+    "self employed expense tracker google sheets",
+    "1099 contractor expense log template",
+  ],
+  "tax-deduction-spreadsheets": [
+    "freelance tax deduction spreadsheet",
+    "small business tax write off tracker",
+    "schedule c tax deduction worksheet",
+  ],
+  "budget-cash-flow": [
+    "monthly cash flow budget spreadsheet",
+    "personal budget and cash flow tracker",
+    "small business cash flow forecast google sheets",
+  ],
+};
 
 // Board IDs, same as the pin factory. Used to turn a Board_ID back into a board name.
 const BOARD_ID_MAP = {
@@ -74,42 +102,159 @@ function productNumber(id) {
   return Number.isNaN(n) ? 0 : n;
 }
 
-// 2. Live Pinterest search suggestions (unofficial). Failures are logged, not fatal.
+// Helper: Fetch US Google Autocomplete suggestions for a single seed phrase
+async function fetchGoogleAutocompleteUS(seedQuery) {
+  const url = `https://suggestqueries.google.com/complete/search?client=firefox&gl=us&hl=en&q=${encodeURIComponent(
+    seedQuery
+  )}`;
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      Accept: "application/json",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Google Autocomplete HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  // Firefox client returns [query, [suggestion1, suggestion2, ...]]
+  return Array.isArray(data?.[1]) ? data[1].map((s) => String(s).trim()).filter(Boolean) : [];
+}
+
+// Helper: Compute saves per day from Apify pin item fields
+function computeSavesPerDay(pin) {
+  const saves = Number(
+    pin?.repin_count ??
+      pin?.saves ??
+      pin?.saveCount ??
+      pin?.aggregated_pin_data?.aggregated_stats?.saves ??
+      0
+  );
+  if (!saves || Number.isNaN(saves)) return 0;
+
+  const createdRaw = pin?.created_at || pin?.createdAt || pin?.date;
+  const createdMs = createdRaw ? Date.parse(createdRaw) : NaN;
+  const ageDays = Number.isNaN(createdMs)
+    ? 30 // Fallback age window if timestamp is absent
+    : Math.max((Date.now() - createdMs) / (1000 * 60 * 60 * 24), 1);
+
+  return saves / ageDays;
+}
+
+// 2. 2-Step Market Research Pipeline:
+// Step A: Collect top 3 US Google autocomplete phrases per board (15 keywords total)
+// Step B: Send all 15 keywords in one POST to Apify Pinterest Scraper (maxItems: 10) & rank by saves/day
 async function fetchPinterestSearchTrends() {
-  const suggestions = new Set();
-  let failed = 0;
+  const keywordEntries = []; // { board, keyword }
+  const seenKeywords = new Set();
 
-  for (const seed of NICHE_SEED_QUERIES) {
-    try {
-      const url = `https://www.pinterest.com/resource/AdvancedTypeaheadResource/get/?data=${encodeURIComponent(
-        JSON.stringify({ options: { term: seed, pin_scope: "pins" } })
-      )}`;
-      const res = await fetch(url, {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-          Accept: "application/json",
-        },
-      });
-      if (!res.ok) {
-        failed++;
-        continue;
-      }
+  for (const [board, seeds] of Object.entries(BOARD_SEED_MAP)) {
+    const boardKeywords = [];
 
-      const json = await res.json();
-      const items = json?.resource_response?.data?.items || [];
-      for (const item of items) {
-        const label = String(item?.query || item?.label || "").trim();
-        if (label && label.length <= 60) suggestions.add(label);
+    for (const seed of seeds) {
+      if (boardKeywords.length >= 3) break;
+      try {
+        const suggestions = await fetchGoogleAutocompleteUS(seed);
+        for (const phrase of suggestions) {
+          const normalized = phrase.toLowerCase();
+          if (phrase.length <= 70 && !seenKeywords.has(normalized)) {
+            seenKeywords.add(normalized);
+            boardKeywords.push(phrase);
+            if (boardKeywords.length >= 3) break;
+          }
+        }
+      } catch (err) {
+        console.warn(`Google autocomplete failed for "${seed}": ${err.message}`);
       }
-    } catch {
-      failed++;
+    }
+
+    // Fallback to the board's own seed queries if Google returned fewer than 3
+    for (const seed of seeds) {
+      if (boardKeywords.length >= 3) break;
+      const normalized = seed.toLowerCase();
+      if (!seenKeywords.has(normalized)) {
+        seenKeywords.add(normalized);
+        boardKeywords.push(seed);
+      }
+    }
+
+    for (const kw of boardKeywords.slice(0, 3)) {
+      keywordEntries.push({ board, keyword: kw });
     }
   }
 
-  if (suggestions.size === 0) {
-    console.warn(`Pinterest suggestions returned 0 phrases (${failed} request(s) failed). The AI will use fallback phrases.`);
+  const fifteenKeywords = keywordEntries.map((e) => e.keyword);
+  console.log(`Step 1 complete: collected ${fifteenKeywords.length} US autocomplete keywords across 5 boards.`);
+
+  // Step 2: Single POST request to Apify Pinterest Scraper
+  const apifyUrl = `https://api.apify.com/v2/acts/epctex~pinterest-scraper/run-sync-get-dataset-items?token=${encodeURIComponent(
+    APIFY_TOKEN
+  )}`;
+
+  try {
+    const res = await fetch(apifyUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        startUrls: fifteenKeywords.map(
+          (kw) => `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(kw)}`
+        ),
+        maxItems: 10,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Apify HTTP ${res.status}: ${errText.slice(0, 300)}`);
+    }
+
+    const items = await res.json();
+    if (!Array.isArray(items) || items.length === 0) {
+      console.warn("Apify returned 0 Pinterest items; falling back to the 15 US autocomplete keywords.");
+      return keywordEntries.map((e) => `[${e.board}] ${e.keyword}`);
+    }
+
+    const rankedPins = items
+      .map((pin) => {
+        const savesPerDay = computeSavesPerDay(pin);
+        const totalSaves = Number(
+          pin?.repin_count ??
+            pin?.saves ??
+            pin?.saveCount ??
+            pin?.aggregated_pin_data?.aggregated_stats?.saves ??
+            0
+        );
+        const title = String(pin?.title || pin?.grid_title || pin?.description || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 90);
+        const matchedQuery = String(pin?.searchQuery || pin?.query || "").trim();
+        return {
+          title,
+          matchedQuery,
+          totalSaves,
+          savesPerDay,
+        };
+      })
+      .filter((p) => p.title || p.matchedQuery)
+      .sort((a, b) => b.savesPerDay - a.savesPerDay);
+
+    const formattedTrends = rankedPins.map((p) => {
+      const rate = p.savesPerDay.toFixed(2);
+      const queryTag = p.matchedQuery ? ` (Query: "${p.matchedQuery}")` : "";
+      return `"${p.title || p.matchedQuery}"${queryTag} — ${rate} saves/day (${p.totalSaves} total saves)`;
+    });
+
+    // Append any remaining Google US autocomplete keywords for complete 5-board niche coverage
+    const keywordContext = keywordEntries.map((e) => `US Search Trend [${e.board}]: ${e.keyword}`);
+    return [...formattedTrends, ...keywordContext];
+  } catch (err) {
+    console.warn(`Apify Pinterest research failed (${err.message}). Using the 15 Google US keywords as fallback.`);
+    return keywordEntries.map((e) => `[${e.board}] ${e.keyword}`);
   }
-  return Array.from(suggestions).slice(0, 25);
 }
 
 // 3. Read Winners and Keywords with the correct columns.
@@ -166,7 +311,7 @@ You are a senior digital spreadsheet product architect for SheetCraft (US freela
 Current month/year: ${monthYear}.
 
 STEP 1 - ANALYZE LIVE PINTEREST DEMAND:
-Live Pinterest search autocomplete phrases right now:
+High-velocity Pinterest pins (ranked by saves/day) & live US buyer autocomplete keywords:
 ${liveTrends.length ? liveTrends.map((t) => `- ${t}`).join("\n") : "- Freelance tax deduction tracker, quarterly tax estimator, small business bookkeeping"}
 
 Top-performing pins & active keywords in our Pinterest account:
@@ -387,12 +532,12 @@ async function main() {
     .map((r) => `- ${r[1] || "(no title)"} (${r[10] || "no topic"}): ${r[2] || ""}`)
     .join("\n");
 
-  console.log("Fetching live Pinterest search trends & account demand signals...");
+  console.log("Fetching 2-step US search trends & Apify Pinterest demand signals...");
   const [liveTrends, demandSignals] = await Promise.all([
     fetchPinterestSearchTrends(),
     getPinterestDemandSignals(),
   ]);
-  console.log(`Collected ${liveTrends.length} live Pinterest search phrases.`);
+  console.log(`Collected ${liveTrends.length} ranked trend signals.`);
 
   const blueprint = await generateSpreadsheetBlueprint(existingSummary, liveTrends, demandSignals);
   console.log(`Generated blueprint: ${blueprint.product_name} [${blueprint.topic_id}] (${blueprint.price_usd})`);
