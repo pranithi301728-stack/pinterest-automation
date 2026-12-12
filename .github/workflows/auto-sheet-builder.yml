@@ -2,15 +2,14 @@ name: Monthly Auto Sheet Builder
 
 on:
   schedule:
-    - cron: "0 4 1 * *"
+    # Runs on the 1st of every month at 09:00 UTC
+    - cron: "0 9 1 * *"
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  build-monthly-sheet:
+  build-template:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,15 +18,19 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: "npm"
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
-      - name: Run auto-sheet-builder.js
+      - name: Run Auto Sheet Builder
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
         run: node scripts/auto-sheet-builder.js
