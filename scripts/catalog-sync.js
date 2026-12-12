@@ -16,6 +16,7 @@ const BASE_URL = SITE_BASE_URL.replace(/\/$/, "");
 
 const MAX_KEYWORD_LENGTH = 38;
 const MAX_ANGLE_LENGTH = 70;
+const DRIP_ACTIVE_PER_BOARD = 2;
 
 // Topic_ID -> Pinterest board name and landing page on your site
 const TOPIC_MAP = {
@@ -39,6 +40,34 @@ const TOPIC_MAP = {
     board_name: "Personal Budget & Cash Flow",
     landing_page_url: `${BASE_URL}/assets/budget-cash-flow/`,
   },
+};
+
+const BOARD_SEED_MAP = {
+  "tax-prep-checklists": [
+    "small business tax preparation checklist",
+    "self employed tax prep checklist",
+    "1099 tax filing checklist template",
+  ],
+  "small-business-bookkeeping": [
+    "small business bookkeeping spreadsheet",
+    "simple bookkeeping template google sheets",
+    "llc income and expense tracker",
+  ],
+  "freelance-expense-trackers": [
+    "freelance expense tracker spreadsheet",
+    "self employed expense tracker google sheets",
+    "1099 contractor expense log template",
+  ],
+  "tax-deduction-spreadsheets": [
+    "freelance tax deduction spreadsheet",
+    "small business tax write off tracker",
+    "schedule c tax deduction worksheet",
+  ],
+  "budget-cash-flow": [
+    "monthly cash flow budget spreadsheet",
+    "personal budget and cash flow tracker",
+    "small business cash flow forecast google sheets",
+  ],
 };
 
 const TOPICS = Object.keys(TOPIC_MAP);
@@ -68,6 +97,14 @@ function truncateAtWord(str, maxLen) {
   return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).replace(/[\s,:;\-]+$/, "");
 }
 
+function toTitleCase(str) {
+  return String(str || "")
+    .trim()
+    .split(/\s+/)
+    .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : ""))
+    .join(" ");
+}
+
 function withoutPrice(product) {
   const { price_num, ...rest } = product;
   return rest;
@@ -77,22 +114,117 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function generateKeywordsWithGemini(product, boardInfo) {
+// 1. Google US Suggest (gl=us) helper
+async function fetchGoogleSuggestUS(productTitle, topicId) {
+  const seeds = BOARD_SEED_MAP[topicId] || [];
+  const cleanTitle = String(productTitle || "")
+    .replace(/^sheetcraft\s+/i, "")
+    .trim();
+  const queries = [cleanTitle, ...seeds].filter(Boolean);
+  const collected = new Set();
+
+  for (const query of queries) {
+    try {
+      const url = `https://suggestqueries.google.com/complete/search?client=firefox&gl=us&hl=en&q=${encodeURIComponent(
+        query
+      )}`;
+      const res = await fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          Accept: "application/json",
+        },
+      });
+      if (!res.ok) continue;
+
+      const data = await res.json();
+      const suggestions = Array.isArray(data?.[1]) ? data[1] : [];
+      for (const s of suggestions) {
+        const phrase = String(s || "").trim();
+        if (phrase && phrase.length <= 65) {
+          collected.add(phrase);
+        }
+      }
+    } catch {
+      // Non-fatal: continue with remaining seeds
+    }
+  }
+
+  return Array.from(collected).slice(0, 15);
+}
+
+// 2. Reddit Public JSON helper (US freelancer & small business pain points)
+async function fetchRedditPainPoints(productTitle, topicId) {
+  const seeds = BOARD_SEED_MAP[topicId] || [];
+  const baseTopic = seeds[0] || String(productTitle || "").replace(/^sheetcraft\s+/i, "").trim();
+  const redditQuery = `${baseTopic} (subreddit:freelance OR subreddit:smallbusiness OR subreddit:selfemployed OR subreddit:tax OR subreddit:personalfinance OR subreddit:Bookkeeping)`;
+  const url = `https://www.reddit.com/search.json?q=${encodeURIComponent(redditQuery)}&sort=top&t=month&limit=8`;
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "SheetCraftKeywordSeeder/1.0 (by /u/sheetcraft_bot)",
+        Accept: "application/json",
+      },
+    });
+    if (!res.ok) {
+      console.warn(`Reddit search returned HTTP ${res.status} for "${baseTopic}"; continuing without Reddit context.`);
+      return [];
+    }
+
+    const json = await res.json();
+    const children = json?.data?.children || [];
+    const painPoints = [];
+
+    for (const child of children) {
+      const post = child?.data;
+      if (!post?.title) continue;
+      const title = String(post.title).replace(/\s+/g, " ").trim();
+      const snippet = String(post.selftext || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 140);
+      const sub = post.subreddit ? `r/${post.subreddit}` : "Reddit";
+      painPoints.push(snippet ? `[${sub}] ${title} — "${snippet}..."` : `[${sub}] ${title}`);
+    }
+
+    return painPoints.slice(0, 8);
+  } catch (err) {
+    console.warn(`Reddit fetch failed for "${baseTopic}" (${err.message}); continuing without Reddit context.`);
+    return [];
+  }
+}
+
+// 3. Gemini Refinement using Google US Suggest + Reddit pain points
+async function generateKeywordsWithGemini(product, boardInfo, googleSuggestions, redditPainPoints) {
+  const googleSection = googleSuggestions.length
+    ? googleSuggestions.map((s) => `- ${s}`).join("\n")
+    : "- No live autocomplete phrases returned; infer natural US buyer search phrases.";
+
+  const redditSection = redditPainPoints.length
+    ? redditPainPoints.map((p) => `- ${p}`).join("\n")
+    : "- No live Reddit threads returned; focus on common US freelancer/small-business spreadsheet pain points.";
+
   const prompt = `
-You are a Pinterest SEO & conversion strategist specializing in Google Sheets templates, tax prep, bookkeeping, and personal finance.
+You are a Pinterest SEO & conversion strategist specializing in Google Sheets templates, tax prep, bookkeeping, and personal finance for US buyers.
 Generate 10 high-save, high-click Pinterest topic ideas for this product:
 
 - Product Name: ${product.product_title}
 - Core Benefit / Angle: ${product.decision_angle}
 - Price: ${product.price_usd}
-- Target Buyer: ${product.target_buyer || "Freelancers, solo founders & everyday budgeters"}
+- Target Buyer: ${product.target_buyer || "US Freelancers, solo founders & everyday budgeters"}
 - Topic Category: ${product.topic_id}
 - Pinterest Board: ${boardInfo.board_name}
 
+LIVE US GOOGLE AUTOCOMPLETE SEARCH PHRASES (gl=us):
+${googleSection}
+
+REAL US FREELANCER / SMALL BUSINESS PAIN POINTS FROM REDDIT:
+${redditSection}
+
 Rules:
-1. "keyword": Write a crisp, high-intent Pinterest search phrase (2 to 5 words max, max ${MAX_KEYWORD_LENGTH} characters, Title Case, no hashtags) that fits cleanly inside a pin headline (e.g., "Freelance Tax Write-Offs", "1099 Expense Tracker", "Monthly Cash Flow Sheet").
-2. Emphasize SAVE-WORTHY angles: checklists, deduction lists, tax deadlines, category breakdowns, and formula shortcuts people bookmark for later.
-3. "decision_angle": Write 1 punchy, specific sentence (max ${MAX_ANGLE_LENGTH} characters) highlighting a concrete benefit or curiosity hook that makes viewers save the pin or click to copy the Google Sheet.
+1. "keyword": Write a crisp, high-intent Pinterest search phrase (2 to 5 words max, strictly <= ${MAX_KEYWORD_LENGTH} characters, Title Case, no hashtags) grounded in the US Google Suggest phrases above (e.g., "Freelance Tax Write-Offs", "1099 Expense Tracker", "Monthly Cash Flow Sheet").
+2. Order the 10 items from highest immediate buyer intent (#1 and #2 will launch first in the weekly drip) to broader seasonal/evergreen angles (#3 to #10).
+3. "decision_angle": Write 1 punchy, specific hook sentence (strictly <= ${MAX_ANGLE_LENGTH} characters) directly addressing the real Reddit pain points above so viewers save the pin or click to copy the Google Sheet.
 4. "seasonal_trend_tag": Use a short tag like "Tax Season", "Year-End Prep", "Quarterly Taxes", "Monthly Reset", or "Evergreen".
 5. Return ONLY valid JSON: an array of 10 objects with keys "keyword", "decision_angle", and "seasonal_trend_tag".
 `.trim();
@@ -206,36 +338,52 @@ async function main() {
       continue;
     }
 
-    console.log(`Generating keywords via Gemini for ${product.product_id} (${product.product_title})...`);
+    console.log(`Researching US Google Suggest & Reddit pain points for ${product.product_id} (${product.product_title})...`);
+    const [googleSuggestions, redditPainPoints] = await Promise.all([
+      fetchGoogleSuggestUS(product.product_title, topicId),
+      fetchRedditPainPoints(product.product_title, topicId),
+    ]);
+    console.log(
+      `  -> Collected ${googleSuggestions.length} US Google suggestions & ${redditPainPoints.length} Reddit threads.`
+    );
+
+    console.log(`Generating refined keywords via Gemini for ${product.product_id}...`);
 
     // 3. Ask Gemini. If it fails, skip this product only. It will be retried next run.
     let ideas;
     try {
-      ideas = await generateKeywordsWithGemini(product, boardInfo);
+      ideas = await generateKeywordsWithGemini(product, boardInfo, googleSuggestions, redditPainPoints);
     } catch (err) {
       geminiFailures++;
       console.warn(`Gemini failed for ${product.product_id}; it will be retried next run. ${err.message}`);
       continue;
     }
 
+    let acceptedForProduct = 0;
+
     for (const item of ideas) {
       if (!item || typeof item !== "object") continue;
+      if (acceptedForProduct >= 10) break;
 
-      const cleanKw = String(item.keyword || "").trim();
+      const cleanKw = toTitleCase(truncateAtWord(item.keyword || "", MAX_KEYWORD_LENGTH));
       if (!cleanKw || cleanKw.length > MAX_KEYWORD_LENGTH) continue;
 
       const key = cleanKw.toLowerCase();
       if (seenKeywords.has(key)) continue;
       seenKeywords.add(key);
 
+      // 5-Board Safe Drip Filter: first 2 keywords per product start ACTIVE; remaining 8 start QUEUED_DRIP
+      const dripStatus = acceptedForProduct < DRIP_ACTIVE_PER_BOARD ? "ACTIVE" : "QUEUED_DRIP";
+      acceptedForProduct++;
+
       newKeywordRows.push([
-        `KW-${String(nextKwNum++).padStart(3, "0")}`,                           // A: Keyword_ID
-        cleanKw,                                                                // B: Keyword
-        boardInfo.board_name,                                                   // C: Board_Name
-        truncateAtWord(item.decision_angle || product.decision_angle, MAX_ANGLE_LENGTH), // D
-        boardInfo.landing_page_url,                                             // E: Landing_Page_URL
-        String(item.seasonal_trend_tag || "Evergreen").trim(),                  // F: Seasonal_Trend_Tag
-        "Active",                                                               // G: Status
+        `KW-${String(nextKwNum++).padStart(3, "0")}`,                                     // A: Keyword_ID
+        cleanKw,                                                                          // B: Keyword
+        boardInfo.board_name,                                                             // C: Board_Name
+        truncateAtWord(item.decision_angle || product.decision_angle, MAX_ANGLE_LENGTH),  // D: Decision_Angle
+        boardInfo.landing_page_url,                                                       // E: Landing_Page_URL
+        String(item.seasonal_trend_tag || "Evergreen").trim(),                            // F: Seasonal_Trend_Tag
+        dripStatus,                                                                       // G: Status
       ]);
     }
 
@@ -246,7 +394,7 @@ async function main() {
     });
   }
 
-  // 4. Write keywords first, then mark products done
+  // 4. Write new keywords first, then mark products done
   if (newKeywordRows.length > 0) {
     await sheets.spreadsheets.values.append({
       spreadsheetId: SHEET_ID,
@@ -266,8 +414,55 @@ async function main() {
     });
   }
 
+  // 4b. Weekly Drip Promotion: if no new products seeded keywords this run, promote up to 2 QUEUED_DRIP
+  // keywords per board to ACTIVE (for boards that don't already have 2 ACTIVE keywords queued up).
+  let promotedCount = 0;
+  if (newKeywordRows.length === 0 && existingKwRows.length > 0) {
+    const activeCountByBoard = new Map();
+    const queuedRowsByBoard = new Map();
+
+    existingKwRows.forEach((r, idx) => {
+      const boardName = String(r[2] || "").trim();
+      const kwStatus = String(r[6] || "").trim().toUpperCase();
+      if (!boardName) return;
+
+      if (kwStatus === "ACTIVE") {
+        activeCountByBoard.set(boardName, (activeCountByBoard.get(boardName) || 0) + 1);
+      } else if (kwStatus === "QUEUED_DRIP") {
+        if (!queuedRowsByBoard.has(boardName)) queuedRowsByBoard.set(boardName, []);
+        queuedRowsByBoard.get(boardName).push(idx + 2); // 1-based sheet row
+      }
+    });
+
+    const dripPromotions = [];
+    for (const boardInfo of Object.values(TOPIC_MAP)) {
+      const boardName = boardInfo.board_name;
+      const currentActive = activeCountByBoard.get(boardName) || 0;
+      const slotsAvailable = Math.max(0, DRIP_ACTIVE_PER_BOARD - currentActive);
+      const queuedRows = queuedRowsByBoard.get(boardName) || [];
+
+      for (const targetRow of queuedRows.slice(0, slotsAvailable)) {
+        dripPromotions.push({
+          range: `Keywords!G${targetRow}`,
+          values: [["ACTIVE"]],
+        });
+        promotedCount++;
+      }
+    }
+
+    if (dripPromotions.length > 0) {
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId: SHEET_ID,
+        requestBody: {
+          valueInputOption: "RAW",
+          data: dripPromotions,
+        },
+      });
+    }
+  }
+
   console.log(
-    `Keywords added: ${newKeywordRows.length}. Products marked done: ${doneFlagUpdates.length}. Gemini failures: ${geminiFailures}.`
+    `Keywords added: ${newKeywordRows.length}. Drip keywords promoted: ${promotedCount}. Products marked done: ${doneFlagUpdates.length}. Gemini failures: ${geminiFailures}.`
   );
 
   // 5. Build site-config.json
