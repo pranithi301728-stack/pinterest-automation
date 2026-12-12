@@ -383,7 +383,10 @@ async function main() {
         truncateAtWord(item.decision_angle || product.decision_angle, MAX_ANGLE_LENGTH),  // D: Decision_Angle
         boardInfo.landing_page_url,                                                       // E: Landing_Page_URL
         String(item.seasonal_trend_tag || "Evergreen").trim(),                            // F: Seasonal_Trend_Tag
-        dripStatus,                                                                       // G: Status
+        dripStatus,     
+        product.product_id,                                                               // H: Product_ID
+        0,                                                                                // I: Times_Used
+        "",    // G: Status
       ]);
     }
 
@@ -398,7 +401,7 @@ async function main() {
   if (newKeywordRows.length > 0) {
     await sheets.spreadsheets.values.append({
       spreadsheetId: SHEET_ID,
-      range: "Keywords!A:G",
+      range: "Keywords!A:J",
       valueInputOption: "RAW", // text only, so nothing is turned into a formula
       requestBody: { values: newKeywordRows },
     });
