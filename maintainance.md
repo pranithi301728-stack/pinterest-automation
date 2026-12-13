@@ -24,6 +24,7 @@ Keep this checklist in your repository to ensure your Pinterest + Payhip + Cloud
     - `Sunday Catalog Sync & Pin Factory` (Sundays at 02:00 UTC)
     - `Saturday Pinterest Analytics & Winners Sync` (Saturdays at 06:00 UTC)
 
+- uplaod screenshots of monthly produced spreadsheets in github of assets/preview
 ---
 
 ## 2. Quarterly Quick Check (10 Minutes — Jan, Apr, Jul, Oct)
