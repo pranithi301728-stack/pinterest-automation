@@ -468,7 +468,7 @@ async function callGeminiBatch(prompt) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY is missing");
 
-  const model = process.env.GEMINI_MODEL ||  "gemini-3.5-flash-lite";
+  const model = process.env.GEMINI_MODEL ||"gemini-3.5-flash-lite";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
   const res = await fetch(url, {
@@ -686,7 +686,7 @@ function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaT
   `;
 
   if (templateId === "TPL-02") {
-    return `<svg width="1000" height="1500" xmlns="http://w3.org">
+    return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
       <rect width="1000" height="1500" fill="#0f172a"/>
       <rect x="75" y="68" width="460" height="46" rx="23" fill="#22c55e"/>
       <text x="305" y="98" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="#052e16" text-anchor="middle">${badgeText}</text>
