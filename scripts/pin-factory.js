@@ -610,6 +610,7 @@ async function generateBatchPinCopy(jobs) {
 
 function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaText, palette })
 {
+  const SVG_NS = "http://" + "www.w3.org/2000/svg";
   const theme = PALETTES[palette] || PALETTES.forest;
   const titleLines = wrapText(title, 21, 3);
   const badgeText = escapeXml((boardName || "SHEETCRAFT").toUpperCase());
@@ -686,7 +687,7 @@ function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaT
   `;
 
   if (templateId === "TPL-02") {
-    return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
+    return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
       <rect width="1000" height="1500" fill="#0f172a"/>
       <rect x="75" y="68" width="460" height="46" rx="23" fill="#22c55e"/>
       <text x="305" y="98" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="#052e16" text-anchor="middle">${badgeText}</text>
@@ -699,7 +700,7 @@ function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaT
   }
 
   if (templateId === "TPL-03") {
-    return `<svg width="1000" height="1500" xmlns="http://w3.org">
+    return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
       <rect width="1000" height="1500" fill="${theme.pageBg}"/>
       <rect width="1000" height="540" fill="${theme.primary}"/>
       <rect x="75" y="65" width="460" height="46" rx="23" fill="${theme.badgeBg}"/>
@@ -713,7 +714,7 @@ function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaT
   }
 
   if (templateId === "TPL-04") {
-    return `<svg width="1000" height="1500" xmlns="http://w3.org">
+    return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
       <rect width="1000" height="1500" fill="#ffffff"/>
       <rect x="0" y="0" width="1000" height="22" fill="${theme.accent}"/>
       <text x="75" y="95" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="800" fill="${theme.accent}">${badgeText} • GOOGLE SHEETS</text>
@@ -725,7 +726,7 @@ function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaT
     </svg>`;
   }
 
-  return `<svg width="1000" height="1500" xmlns="http://w3.org">
+  return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
     <rect width="1000" height="1500" fill="${theme.pageBg}"/>
     <rect x="75" y="68" width="460" height="46" rx="23" fill="${theme.badgeBg}"/>
     <text x="305" y="98" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
