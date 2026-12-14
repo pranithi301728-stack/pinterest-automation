@@ -8,7 +8,7 @@ const MAX_WEEKLY_PINS = Number(process.env.MAX_WEEKLY_PINS || 18);
 
 // A pin must reach this score (from the GA4 sync file) before we copy it.
 // 1 visit = 1 point, 1 engaged visit = 4 points, so 10 is about 3 engaged visits.
-const MIN_WINNER_SCORE = Number(process.env.MIN_WINNER_SCORE || 10);
+const MIN_WINNER_SCORE = Number(process.env.MIN_WINNER_SCORE || 2);
 // The most copies we make of any single winning pin in one run.
 const MAX_CLONES_PER_WINNER = 3;
 // Longest pin title we allow (Pinterest cuts long titles, and the image fits about 72 characters).
@@ -608,10 +608,10 @@ async function generateBatchPinCopy(jobs) {
   );
 }
 
-function buildPinSvg({ templateId, boardName, title, angle, keyword, imageBullets, ctaText, palette }) {
+function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaText, palette })
+{
   const theme = PALETTES[palette] || PALETTES.forest;
-  const titleLines = wrapText(title, 24, 3);
-  const angleLines = wrapText(angle, 36, 2);
+  const titleLines = wrapText(title, 21, 3);
   const badgeText = escapeXml((boardName || "SHEETCRAFT").toUpperCase());
   const keywordTag = escapeXml(keyword || "Google Sheets Template");
   const safeCta = escapeXml(ctaText || "Open Template Sheet →");
@@ -625,95 +625,114 @@ function buildPinSvg({ templateId, boardName, title, angle, keyword, imageBullet
   const b2 = escapeXml(bullets[2]);
 
   const titleSvg = titleLines
-    .map((line, idx) => `<tspan x="80" dy="${idx === 0 ? 0 : 76}">${escapeXml(line)}</tspan>`)
+    .map((line, idx) => `<tspan x="75" dy="${idx === 0 ? 0 : 78}">${escapeXml(line)}</tspan>`)
     .join("");
 
-  const angleSvg = angleLines
-    .map((line, idx) => `<tspan x="80" dy="${idx === 0 ? 0 : 44}">${escapeXml(line)}</tspan>`)
-    .join("");
+  const sheetPreviewWidget = (yOffset, darkFrame = false) => `
+    <g transform="translate(70, ${yOffset})">
+      <rect x="0" y="0" width="860" height="630" rx="22" fill="#ffffff" stroke="${darkFrame ? "#334155" : "#cbd5e1"}" stroke-width="3"/>
+      <path d="M0 22 Q0 0 22 0 L838 0 Q860 0 860 22 L860 64 L0 64 Z" fill="#166534"/>
+      <rect x="24" y="16" width="32" height="32" rx="6" fill="#22c55e"/>
+      <line x1="31" y1="26" x2="49" y2="26" stroke="#ffffff" stroke-width="2.5"/>
+      <line x1="31" y1="32" x2="49" y2="32" stroke="#ffffff" stroke-width="2.5"/>
+      <line x1="31" y1="38" x2="49" y2="38" stroke="#ffffff" stroke-width="2.5"/>
+      <text x="72" y="39" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">SheetCraft_2026_Tracker.gsheet</text>
+      <rect x="695" y="15" width="140" height="34" rx="17" fill="#dcfce7"/>
+      <text x="765" y="38" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="800" fill="#166534" text-anchor="middle">AUTO-SUM ✓</text>
+
+      <rect x="0" y="64" width="860" height="42" fill="#f8fafc"/>
+      <line x1="0" y1="106" x2="860" y2="106" stroke="#e2e8f0" stroke-width="2"/>
+      <text x="24" y="91" font-family="Courier New, monospace" font-size="18" font-weight="700" fill="#64748b">fx</text>
+      <text x="64" y="91" font-family="Courier New, monospace" font-size="17" fill="#0f172a">=SUMIFS(Transactions!D:D, Categories!A:A, "Deductible")</text>
+
+      <rect x="24" y="124" width="256" height="106" rx="12" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="2"/>
+      <text x="42" y="156" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#166534">GROSS INCOME</text>
+      <text x="42" y="204" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#0f172a">$68,400</text>
+
+      <rect x="302" y="124" width="256" height="106" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="2"/>
+      <text x="320" y="156" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#1e40af">WRITE-OFFS</text>
+      <text x="320" y="204" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#0f172a">$14,250</text>
+
+      <rect x="580" y="124" width="256" height="106" rx="12" fill="#fffbeb" stroke="#fde68a" stroke-width="2"/>
+      <text x="598" y="156" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#92400e">EST. 25% TAX</text>
+      <text x="598" y="204" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#b45309">$13,538</text>
+
+      <rect x="24" y="250" width="812" height="44" fill="#e2e8f0"/>
+      <text x="42" y="279" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="800" fill="#334155">INCLUDED TEMPLATE MODULE</text>
+      <text x="675" y="279" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="800" fill="#334155">STATUS</text>
+
+      <rect x="24" y="294" width="812" height="68" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+      <text x="42" y="335" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#0f172a">${b0}</text>
+      <rect x="665" y="311" width="148" height="34" rx="8" fill="#dcfce7"/>
+      <text x="739" y="334" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="#166534" text-anchor="middle">✓ Automated</text>
+
+      <rect x="24" y="362" width="812" height="68" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+      <text x="42" y="403" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#0f172a">${b1}</text>
+      <rect x="665" y="379" width="148" height="34" rx="8" fill="#dbeafe"/>
+      <text x="739" y="402" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="#1e40af" text-anchor="middle">✓ Pre-Wired</text>
+
+      <rect x="24" y="430" width="812" height="68" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+      <text x="42" y="471" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#0f172a">${b2}</text>
+      <rect x="665" y="447" width="148" height="34" rx="8" fill="#fef3c7"/>
+      <text x="739" y="470" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="#92400e" text-anchor="middle">✓ IRS-Ready</text>
+
+      <rect x="24" y="516" width="190" height="42" rx="8" fill="#166534"/>
+      <text x="119" y="543" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">📊 KPI Dashboard</text>
+      <rect x="226" y="516" width="190" height="42" rx="8" fill="#f1f5f9"/>
+      <text x="321" y="543" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#475569" text-anchor="middle">🧾 Income &amp; Log</text>
+      <rect x="428" y="516" width="190" height="42" rx="8" fill="#f1f5f9"/>
+      <text x="523" y="543" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#475569" text-anchor="middle">🏛️ Schedule C</text>
+    </g>
+  `;
 
   if (templateId === "TPL-02") {
-    return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
-      <rect width="1000" height="1500" fill="${theme.pageBg}"/>
-      <rect width="1000" height="580" fill="${theme.primary}"/>
-      <rect x="80" y="72" width="480" height="48" rx="24" fill="${theme.badgeBg}"/>
-      <text x="320" y="103" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
-      <text x="80" y="205" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="#ffffff">${titleSvg}</text>
-      <rect x="65" y="510" width="870" height="765" rx="28" fill="${theme.cardBg}" stroke="${theme.softPanelBorder}" stroke-width="3"/>
-      <text x="80" y="585" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="600" fill="${theme.mutedInk}">${angleSvg}</text>
-      <line x1="80" y1="710" x2="920" y2="710" stroke="${theme.softPanelBorder}" stroke-width="2"/>
-      <text x="115" y="785" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">✓ ${b0}</text>
-      <text x="115" y="850" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">✓ ${b1}</text>
-      <text x="115" y="915" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">✓ ${b2}</text>
-      <rect x="115" y="1035" width="770" height="98" rx="18" fill="${theme.accent}"/>
-      <text x="500" y="1096" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
-      <text x="500" y="1420" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#475569" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
+    return `<svg width="1000" height="1500" xmlns="http://w3.org">
+      <rect width="1000" height="1500" fill="#0f172a"/>
+      <rect x="75" y="68" width="460" height="46" rx="23" fill="#22c55e"/>
+      <text x="305" y="98" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="#052e16" text-anchor="middle">${badgeText}</text>
+      <text x="75" y="200" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="#ffffff">${titleSvg}</text>
+      ${sheetPreviewWidget(475, true)}
+      <rect x="70" y="1165" width="860" height="104" rx="20" fill="#22c55e"/>
+      <text x="500" y="1229" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#052e16" text-anchor="middle">${safeCta}</text>
+      <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#94a3b8" text-anchor="middle">SHEETCRAFT • GOOGLE SHEETS TEMPLATE • ${keywordTag}</text>
     </svg>`;
   }
 
   if (templateId === "TPL-03") {
-    return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
-      <rect width="1000" height="1500" fill="${theme.cardBg}"/>
-      <rect x="0" y="0" width="1000" height="18" fill="${theme.accent}"/>
-      <text x="80" y="92" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="800" fill="${theme.accent}">${badgeText}</text>
-      <text x="80" y="175" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
-      <text x="80" y="475" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="${theme.mutedInk}">${angleSvg}</text>
-      <rect x="80" y="610" width="840" height="535" rx="22" fill="${theme.pageBg}" stroke="${theme.cardBorder}" stroke-width="3"/>
-      <rect x="80" y="610" width="840" height="68" rx="22" fill="${theme.primary}"/>
-      <text x="120" y="654" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Highlight</text>
-      <text x="690" y="654" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">Status</text>
-      <line x1="80" y1="775" x2="920" y2="775" stroke="${theme.cardBorder}" stroke-width="2"/>
-      <line x1="80" y1="870" x2="920" y2="870" stroke="${theme.cardBorder}" stroke-width="2"/>
-      <line x1="80" y1="965" x2="920" y2="965" stroke="${theme.cardBorder}" stroke-width="2"/>
-      <text x="120" y="740" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="600" fill="${theme.ink}">${b0}</text>
-      <text x="690" y="740" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.accent}">Auto-Sum</text>
-      <text x="120" y="835" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="600" fill="${theme.ink}">${b1}</text>
-      <text x="690" y="835" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.accent}">Built-In</text>
-      <text x="120" y="930" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="600" fill="${theme.ink}">${b2}</text>
-      <text x="690" y="930" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.accent}">Ready</text>
-      <text x="120" y="1055" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="${theme.primary}">+ Editable Google Sheets Formulas &amp; Clean Dashboard</text>
-      <rect x="80" y="1205" width="840" height="98" rx="18" fill="${theme.accent}"/>
-      <text x="500" y="1266" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
-      <text x="500" y="1420" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#64748b" text-anchor="middle">SheetCraft Spreadsheets</text>
+    return `<svg width="1000" height="1500" xmlns="http://w3.org">
+      <rect width="1000" height="1500" fill="${theme.pageBg}"/>
+      <rect width="1000" height="540" fill="${theme.primary}"/>
+      <rect x="75" y="65" width="460" height="46" rx="23" fill="${theme.badgeBg}"/>
+      <text x="305" y="95" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
+      <text x="75" y="195" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="#ffffff">${titleSvg}</text>
+      ${sheetPreviewWidget(455, false)}
+      <rect x="70" y="1150" width="860" height="104" rx="20" fill="${theme.accent}"/>
+      <text x="500" y="1214" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>
+      <text x="500" y="1380" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#475569" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
     </svg>`;
   }
 
   if (templateId === "TPL-04") {
-    return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
-      <rect width="1000" height="1500" fill="${theme.pageBg}"/>
-      <rect x="55" y="55" width="890" height="1390" rx="32" fill="${theme.cardBg}" stroke="${theme.cardBorder}" stroke-width="4"/>
-      <rect x="95" y="102" width="460" height="48" rx="24" fill="${theme.badgeBg}"/>
-      <text x="325" y="133" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
-      <text x="80" y="220" font-family="Arial, Helvetica, sans-serif" font-size="60" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
-      <text x="80" y="510" font-family="Arial, Helvetica, sans-serif" font-size="30" fill="${theme.mutedInk}">${angleSvg}</text>
-      <rect x="95" y="655" width="810" height="110" rx="18" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
-      <text x="130" y="720" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="${theme.ink}">1. ${b0}</text>
-      <rect x="95" y="790" width="810" height="110" rx="18" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
-      <text x="130" y="855" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="${theme.ink}">2. ${b1}</text>
-      <rect x="95" y="925" width="810" height="110" rx="18" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
-      <text x="130" y="990" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="${theme.ink}">3. ${b2}</text>
-      <rect x="95" y="1135" width="810" height="98" rx="18" fill="${theme.primary}"/>
-      <text x="500" y="1196" font-family="Arial, Helvetica, sans-serif" font-size="33" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
-      <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#64748b" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
+    return `<svg width="1000" height="1500" xmlns="http://w3.org">
+      <rect width="1000" height="1500" fill="#ffffff"/>
+      <rect x="0" y="0" width="1000" height="22" fill="${theme.accent}"/>
+      <text x="75" y="95" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="800" fill="${theme.accent}">${badgeText} • GOOGLE SHEETS</text>
+      <text x="75" y="185" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="#0f172a">${titleSvg}</text>
+      ${sheetPreviewWidget(465, false)}
+      <rect x="70" y="1155" width="860" height="104" rx="20" fill="#0f172a"/>
+      <text x="500" y="1219" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>
+      <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#64748b" text-anchor="middle">SHEETCRAFT • INSTANT DIGITAL DOWNLOAD</text>
     </svg>`;
   }
 
-  return `<svg width="1000" height="1500" xmlns="http://www.w3.org/2000/svg">
+  return `<svg width="1000" height="1500" xmlns="http://w3.org">
     <rect width="1000" height="1500" fill="${theme.pageBg}"/>
-    <rect x="55" y="55" width="890" height="1390" rx="32" fill="${theme.cardBg}" stroke="${theme.cardBorder}" stroke-width="4"/>
-    <rect x="80" y="102" width="480" height="48" rx="24" fill="${theme.badgeBg}"/>
-    <text x="320" y="133" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
-    <text x="80" y="225" font-family="Arial, Helvetica, sans-serif" font-size="62" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
-    <line x1="80" y1="505" x2="920" y2="505" stroke="${theme.softPanelBorder}" stroke-width="3"/>
-    <text x="80" y="575" font-family="Arial, Helvetica, sans-serif" font-size="31" fill="${theme.mutedInk}">${angleSvg}</text>
-    <rect x="80" y="730" width="840" height="285" rx="22" fill="${theme.softPanelBg}" stroke="${theme.softPanelBorder}" stroke-width="2"/>
-    <text x="120" y="800" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">• ${b0}</text>
-    <text x="120" y="870" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">• ${b1}</text>
-    <text x="120" y="940" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700" fill="${theme.accent}">• ${b2}</text>
-    <rect x="80" y="1115" width="840" height="100" rx="18" fill="${theme.accent}"/>
-    <text x="500" y="1176" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle">${safeCta}</text>
-    <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" fill="#64748b" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
-  </svg>`;
+    <rect x="75" y="68" width="460" height="46" rx="23" fill="${theme.badgeBg}"/>
+    <text x="305" y="98" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
+    <text x="75" y="195" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
+    ${sheetPreviewWidget(465, false)}
+    <rect x="70" y="1155" width="860" height="104" rx="20" fill="${theme.accent}"/>
+    <text x="500" y="1219" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>`;
 }
 
 // Reads the Queue tab (columns A to N). Column N holds the keyword each pin was made from.
@@ -789,12 +808,12 @@ async function main() {
   // A (0): Keyword_ID, B (1): Keyword, C (2): Board_Name, D (3): Decision_Angle,
   // E (4): Landing_Page_URL, F (5): Seasonal_Trend_Tag, G (6): Status,
   // H (7): Product_ID, I (8): Times_Used, J (9): Last_Used
-  const activeKeywordRows = (kwRes.data.values || [])
+  const allKeywordRows = (kwRes.data.values || [])
     .map((r, idx) => {
       const productId = String(r[7] || "").trim();
       const parsedTimesUsed = parseInt(String(r[8] || "0").trim(), 10);
       return {
-        sheetRowNum: idx + 2, // 1-based row number in Keywords sheet
+        sheetRowNum: idx + 2,
         keywordId: (r[0] || "").trim(),
         keyword: (r[1] || "").trim(),
         boardName: (r[2] || "").trim(),
@@ -807,9 +826,15 @@ async function main() {
         lastUsed: String(r[9] || "").trim(),
       };
     })
-    .filter((r) => r.keyword && ["ACTIVE", "LIVE", "READY"].includes(r.status));
+    .filter((r) => r.keyword);
 
-  // Skip keywords whose board name we do not know, instead of sending them to the wrong board.
+  // Keeps USED rows in memory so cloned Free pins never lose their "Free" label
+  const keywordMetaByText = new Map(allKeywordRows.map((k) => [k.keyword.toLowerCase(), k]));
+
+  const activeKeywordRows = allKeywordRows.filter((r) =>
+    ["ACTIVE", "LIVE", "READY"].includes(r.status)
+  );
+
   const keywordRows = activeKeywordRows.filter((r) => {
     if (findBoard(r.boardName)) return true;
     console.warn(`Skipping keyword "${r.keyword}" (${r.keywordId}): unknown board "${r.boardName}"`);
@@ -819,9 +844,6 @@ async function main() {
   if (!keywordRows.length) {
     throw new Error("No usable rows in Keywords tab (Status = ACTIVE/LIVE/READY with a known board).");
   }
-
-  // Lookup map by lowercase keyword so cloned winners can also inherit Product_ID / isPaid metadata if present
-  const keywordMetaByText = new Map(keywordRows.map((k) => [k.keyword.toLowerCase(), k]));
 
   const existingQueue = queueRes.data.values || [];
   const { byQueueId, byPinId } = buildQueueLookup(existingQueue);
