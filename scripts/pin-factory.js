@@ -732,7 +732,8 @@ function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaT
     <text x="75" y="195" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
     ${sheetPreviewWidget(465, false)}
     <rect x="70" y="1155" width="860" height="104" rx="20" fill="${theme.accent}"/>
-    <text x="500" y="1219" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>`;
+    <text x="500" y="1219" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>
+    </svg>`;
 }
 
 // Reads the Queue tab (columns A to N). Column N holds the keyword each pin was made from.
