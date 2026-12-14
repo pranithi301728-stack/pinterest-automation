@@ -834,7 +834,7 @@ async function main() {
   const keywordMetaByText = new Map(allKeywordRows.map((k) => [k.keyword.toLowerCase(), k]));
 
   const activeKeywordRows = allKeywordRows.filter((r) =>
-    ["ACTIVE", "LIVE", "READY"].includes(r.status)
+    ["ACTIVE", "LIVE", "READY", "QUEUED_DRIP"].includes(r.status)
   );
 
   const keywordRows = activeKeywordRows.filter((r) => {
