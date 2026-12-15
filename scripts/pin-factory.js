@@ -678,7 +678,7 @@ async function getPreviewDataUri(boardName, index, productId = "") {
   const chosenFile = pool[index % pool.length];
 
   const rawHost = "https://" + "raw." + "githubusercontent.com";
-  const remoteUrl = `${rawHost}/pranithi301728/cloudflare-pages/main/assets/previews/${chosenFile}`;
+  const remoteUrl = `${rawHost}/pranithi301728-stack/cloudflare-pages/main/assets/previews/${chosenFile}`;
 
   try {
     const res = await fetch(remoteUrl);
@@ -690,7 +690,6 @@ async function getPreviewDataUri(boardName, index, productId = "") {
     return "";
   }
 }
-
 
 function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette, previewUri, photoUrl }) {
   const theme = PALETTES[palette] || PALETTES.forest;
@@ -1068,7 +1067,7 @@ async function main() {
       const rawBuffer = await page.screenshot({ type: "png" });
       await sharp(rawBuffer).png({ compressionLevel: 9 }).toFile(absPngPath);
 
-      const rawHost = "https://" + "https://githubusercontent.com";
+      const rawHost = "https://" + "raw." + "githubusercontent.com";
       const imageUrl = GITHUB_REPOSITORY
         ? `${rawHost}/${GITHUB_REPOSITORY}/${GITHUB_BRANCH}/${relPngPath}`
         : relPngPath;
