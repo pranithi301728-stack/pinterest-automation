@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "googleapis": "^144.0.0",
+    "playwright": "^1.49.0",
     "sharp": "^0.33.5"
   }
 }
