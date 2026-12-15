@@ -37,7 +37,9 @@ jobs:
 
       - name: Install dependencies
         working-directory: automation
-        run: npm install
+        run: |
+          npm install
+          npx playwright install chromium
 
       - name: Step A - Sync LIVE products to website site-config.json & Keywords
         working-directory: automation
