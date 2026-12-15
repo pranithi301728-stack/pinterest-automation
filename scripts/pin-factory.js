@@ -662,26 +662,35 @@ async function fetchLifestylePhotos(count = 16) {
   return [];
 }
 
-function getPreviewDataUri(boardName, index) {
-  const previewDir = path.join(process.cwd(), "assets", "previews");
-  if (!fs.existsSync(previewDir)) return "";
+async function getPreviewDataUri(boardName, index, productId = "") {
+  const previewFiles = [
+    "PROD-19-03-2.png",
+    "PROD-PAID-22-1.png",
+    "PROD-PAID-22-4.png",
+    "PROD-PAID-22-5.png",
+  ];
 
-  const files = fs
-    .readdirSync(previewDir)
-    .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
-    .sort();
-  if (!files.length) return "";
+  const cleanPid = String(productId || "").trim().toLowerCase();
+  const exactMatch = cleanPid
+    ? previewFiles.filter((f) => f.toLowerCase().startsWith(cleanPid))
+    : [];
+  const pool = exactMatch.length ? exactMatch : previewFiles;
+  const chosenFile = pool[index % pool.length];
 
-  const slug = slugify(boardName).split("-")[0];
-  const matched = files.filter((f) => f.toLowerCase().includes(slug));
-  const pool = matched.length ? matched : files;
-  const chosenFile = path.join(previewDir, pool[index % pool.length]);
+  const rawHost = "https://" + "raw." + "githubusercontent.com";
+  const remoteUrl = `${rawHost}/pranithi301728/cloudflare-pages/main/assets/previews/${chosenFile}`;
 
-  const ext = path.extname(chosenFile).toLowerCase().replace(".", "") || "png";
-  const mime = ext === "jpg" ? "jpeg" : ext;
-  const base64 = fs.readFileSync(chosenFile).toString("base64");
-  return `data:image/${mime};base64,${base64}`;
+  try {
+    const res = await fetch(remoteUrl);
+    if (!res.ok) return "";
+    const arrayBuf = await res.arrayBuffer();
+    const base64 = Buffer.from(arrayBuf).toString("base64");
+    return `data:image/png;base64,${base64}`;
+  } catch {
+    return "";
+  }
 }
+
 
 function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette, previewUri, photoUrl }) {
   const theme = PALETTES[palette] || PALETTES.forest;
@@ -1047,7 +1056,7 @@ async function main() {
         keyword: job.keyword,
         ctaText: copy.ctaText,
         palette: copy.palette,
-        previewUri: getPreviewDataUri(board.name, i),
+        previewUri: await getPreviewDataUri(board.name, i, job.keywordRow?.productId),
         photoUrl: lifestylePhotos.length ? lifestylePhotos[i % lifestylePhotos.length] : "",
       });
 
