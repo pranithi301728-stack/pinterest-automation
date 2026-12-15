@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { google } from "googleapis";
+import { chromium } from "playwright";
 
 const SHEET_ID = process.env.GOOGLE_SHEET_ID || process.env.SHEET_ID;
 const MAX_WEEKLY_PINS = Number(process.env.MAX_WEEKLY_PINS || 18);
@@ -20,7 +21,7 @@ const SITE_BASE_URL = (
 const GITHUB_REPOSITORY = process.env.GITHUB_REPOSITORY || "";
 const GITHUB_BRANCH = process.env.GITHUB_REF_NAME || "main";
 
-const TEMPLATES = ["TPL-01", "TPL-02", "TPL-03", "TPL-04"];
+const TEMPLATES = ["TPL-01", "TPL-02", "TPL-03", "TPL-04", "TPL-05"];
 
 const PALETTES = {
   forest: {
@@ -608,133 +609,156 @@ async function generateBatchPinCopy(jobs) {
   );
 }
 
-function buildPinSvg({ templateId, boardName, title, keyword, imageBullets, ctaText, palette })
-{
-  const SVG_NS = "http://" + "www.w3.org/2000/svg";
+async function fetchPexelsPhotos(count = 10) {
+  const apiKey = process.env.PEXELS_API_KEY;
+  if (!apiKey) return [];
+
+  const queries = [
+    "person working on laptop desk",
+    "freelancer home office coffee",
+    "hands typing on laptop workspace",
+    "modern desk setup tablet",
+  ];
+  const query = queries[Math.floor(Math.random() * queries.length)];
+
+  try {
+    const res = await fetch(
+      `https://pexels.com{encodeURIComponent(query)}&orientation=portrait&per_page=${count}`,
+      { headers: { Authorization: apiKey } }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.photos || []).map((p) => p.src?.large2x || p.src?.large).filter(Boolean);
+  } catch (err) {
+    console.warn("Pexels fetch skipped:", err.message);
+    return [];
+  }
+}
+
+function getPreviewDataUri(boardName, index) {
+  const previewDir = path.join(process.cwd(), "assets", "previews");
+  if (!fs.existsSync(previewDir)) return "";
+
+  const files = fs
+    .readdirSync(previewDir)
+    .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
+    .sort();
+  if (!files.length) return "";
+
+  const slug = slugify(boardName).split("-")[0];
+  const matched = files.filter((f) => f.toLowerCase().includes(slug));
+  const pool = matched.length ? matched : files;
+  const chosenFile = path.join(previewDir, pool[index % pool.length]);
+
+  const ext = path.extname(chosenFile).toLowerCase().replace(".", "") || "png";
+  const mime = ext === "jpg" ? "jpeg" : ext;
+  const base64 = fs.readFileSync(chosenFile).toString("base64");
+  return `data:image/${mime};base64,${base64}`;
+}
+
+function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette, previewUri, photoUrl }) {
   const theme = PALETTES[palette] || PALETTES.forest;
-  const titleLines = wrapText(title, 21, 3);
-  const badgeText = escapeXml((boardName || "SHEETCRAFT").toUpperCase());
-  const keywordTag = escapeXml(keyword || "Google Sheets Template");
-  const safeCta = escapeXml(ctaText || "Open Template Sheet →");
+  const badge = escapeXml((boardName || "SHEETCRAFT").toUpperCase());
+  const safeTitle = escapeXml(title);
+  const safeCta = escapeXml(ctaText || "Open Template Sheet ->");
+  const safeKw = escapeXml(keyword || "Google Sheets Template");
 
-  const bullets = (Array.isArray(imageBullets) ? imageBullets : []).slice(0, 3);
-  while (bullets.length < 3) {
-    bullets.push("Ready-to-Use Google Sheets Template");
-  }
-  const b0 = escapeXml(bullets[0]);
-  const b1 = escapeXml(bullets[1]);
-  const b2 = escapeXml(bullets[2]);
+  const hasPhoto = Boolean(photoUrl);
+  const bgStyle = hasPhoto
+    ? `background-image: linear-gradient(180deg, rgba(15,23,42,0.88) 0%, rgba(15,23,42,0.55) 45%, rgba(15,23,42,0.94) 100%), url('${photoUrl}'); background-size: cover; background-position: center;`
+    : `background: ${theme.pageBg};`;
 
-  const titleSvg = titleLines
-    .map((line, idx) => `<tspan x="75" dy="${idx === 0 ? 0 : 78}">${escapeXml(line)}</tspan>`)
-    .join("");
+  const screenHtml = previewUri
+    ? `<img src="${previewUri}" style="width:100%; height:100%; object-fit:cover; object-position:top; display:block;" />`
+    : `<div style="padding:36px; background:#fff; height:100%; font-family:sans-serif;">
+         <div style="color:#166534; font-weight:800; font-size:22px;">SheetCraft_2026_Tracker.gsheet</div>
+         <div style="font-size:48px; font-weight:900; margin-top:20px; color:#0f172a;">$68,400</div>
+       </div>`;
 
-  const sheetPreviewWidget = (yOffset, darkFrame = false) => `
-    <g transform="translate(70, ${yOffset})">
-      <rect x="0" y="0" width="860" height="630" rx="22" fill="#ffffff" stroke="${darkFrame ? "#334155" : "#cbd5e1"}" stroke-width="3"/>
-      <path d="M0 22 Q0 0 22 0 L838 0 Q860 0 860 22 L860 64 L0 64 Z" fill="#166534"/>
-      <rect x="24" y="16" width="32" height="32" rx="6" fill="#22c55e"/>
-      <line x1="31" y1="26" x2="49" y2="26" stroke="#ffffff" stroke-width="2.5"/>
-      <line x1="31" y1="32" x2="49" y2="32" stroke="#ffffff" stroke-width="2.5"/>
-      <line x1="31" y1="38" x2="49" y2="38" stroke="#ffffff" stroke-width="2.5"/>
-      <text x="72" y="39" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">SheetCraft_2026_Tracker.gsheet</text>
-      <rect x="695" y="15" width="140" height="34" rx="17" fill="#dcfce7"/>
-      <text x="765" y="38" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="800" fill="#166534" text-anchor="middle">AUTO-SUM ✓</text>
+  // 5 Distinct Designer Layouts
+  const layouts = {
+    // TPL-01: Lifestyle Photo Background + 3D Tilted MacBook Frame
+    "TPL-01": `
+      <div class="canvas" style="${bgStyle} color:#fff;">
+        <div class="badge" style="background:#22c55e; color:#052e16;">${badge}</div>
+        <h1 class="title" style="color:#fff;">${safeTitle}</h1>
+        <div class="laptop-wrap" style="transform: perspective(1100px) rotateY(-10deg) rotateX(4deg);">
+          <div class="laptop-screen">${screenHtml}</div>
+          <div class="laptop-base"></div>
+        </div>
+        <div class="cta" style="background:#22c55e; color:#052e16;">${safeCta}</div>
+        <div class="footer" style="color:#cbd5e1;">SHEETCRAFT • ${safeKw}</div>
+      </div>`,
 
-      <rect x="0" y="64" width="860" height="42" fill="#f8fafc"/>
-      <line x1="0" y1="106" x2="860" y2="106" stroke="#e2e8f0" stroke-width="2"/>
-      <text x="24" y="91" font-family="Courier New, monospace" font-size="18" font-weight="700" fill="#64748b">fx</text>
-      <text x="64" y="91" font-family="Courier New, monospace" font-size="17" fill="#0f172a">=SUMIFS(Transactions!D:D, Categories!A:A, "Deductible")</text>
+    // TPL-02: Split Screen (Top Real Person/Desk Photo + Bottom Sheet Preview)
+    "TPL-02": `
+      <div class="canvas" style="background:${theme.pageBg}; color:${theme.ink}; padding:0;">
+        <div style="height:460px; width:100%; ${hasPhoto ? `background-image:url('${photoUrl}'); background-size:cover; background-position:center;` : `background:${theme.primary};`}"></div>
+        <div style="padding:44px 68px; flex:1; display:flex; flex-direction:column; justify-content:space-between;">
+          <div>
+            <div class="badge" style="background:${theme.badgeBg}; color:${theme.badgeText};">${badge}</div>
+            <h1 class="title" style="font-size:58px; margin-top:18px;">${safeTitle}</h1>
+          </div>
+          <div class="tablet-frame" style="height:370px;">${screenHtml}</div>
+          <div class="cta" style="background:${theme.accent}; color:#fff;">${safeCta}</div>
+        </div>
+      </div>`,
 
-      <rect x="24" y="124" width="256" height="106" rx="12" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="2"/>
-      <text x="42" y="156" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#166534">GROSS INCOME</text>
-      <text x="42" y="204" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#0f172a">$68,400</text>
+    // TPL-03: Dark Mode Studio + Floating 3D iPad Frame
+    "TPL-03": `
+      <div class="canvas" style="background:radial-gradient(circle at top right, #1e293b, #090d16); color:#fff;">
+        <div class="badge" style="background:${theme.badgeBg}; color:${theme.badgeText};">${badge} • GOOGLE SHEETS</div>
+        <h1 class="title" style="color:#fff;">${safeTitle}</h1>
+        <div class="tablet-frame" style="height:610px; border:14px solid #334155; transform: perspective(1000px) rotateY(8deg) rotateX(3deg);">${screenHtml}</div>
+        <div class="cta" style="background:${theme.accent}; color:#fff;">${safeCta}</div>
+        <div class="footer" style="color:#94a3b8;">SHEETCRAFT • INSTANT DIGITAL TEMPLATE</div>
+      </div>`,
 
-      <rect x="302" y="124" width="256" height="106" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="2"/>
-      <text x="320" y="156" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#1e40af">WRITE-OFFS</text>
-      <text x="320" y="204" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#0f172a">$14,250</text>
+    // TPL-04: Clean Light Editorial + Overlapping Accent Card
+    "TPL-04": `
+      <div class="canvas" style="background:#ffffff; color:#0f172a; border-top:22px solid ${theme.accent};">
+        <div class="badge" style="background:${theme.badgeBg}; color:${theme.badgeText};">${badge}</div>
+        <h1 class="title">${safeTitle}</h1>
+        <div style="background:${theme.pageBg}; padding:28px; border-radius:28px; border:3px solid ${theme.cardBorder};">
+          <div class="tablet-frame" style="height:560px;">${screenHtml}</div>
+        </div>
+        <div class="cta" style="background:#0f172a; color:#fff;">${safeCta}</div>
+        <div class="footer" style="color:#64748b;">SHEETCRAFT • ${safeKw}</div>
+      </div>`,
 
-      <rect x="580" y="124" width="256" height="106" rx="12" fill="#fffbeb" stroke="#fde68a" stroke-width="2"/>
-      <text x="598" y="156" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#92400e">EST. 25% TAX</text>
-      <text x="598" y="204" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#b45309">$13,538</text>
+    // TPL-05: Blurred Lifestyle Photo Backdrop + Crisp Center Card
+    "TPL-05": `
+      <div class="canvas" style="${bgStyle} color:#fff;">
+        <div style="background:rgba(15,23,42,0.78); backdrop-filter:blur(12px); padding:48px; border-radius:32px; border:2px solid rgba(255,255,255,0.18); display:flex; flex-direction:column; gap:28px; height:100%; justify-content:space-between;">
+          <div>
+            <div class="badge" style="background:${theme.badgeBg}; color:${theme.badgeText};">${badge}</div>
+            <h1 class="title" style="color:#fff; font-size:60px; margin-top:20px;">${safeTitle}</h1>
+          </div>
+          <div class="tablet-frame" style="height:540px;">${screenHtml}</div>
+          <div class="cta" style="background:#22c55e; color:#052e16;">${safeCta}</div>
+        </div>
+      </div>`,
+  };
 
-      <rect x="24" y="250" width="812" height="44" fill="#e2e8f0"/>
-      <text x="42" y="279" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="800" fill="#334155">INCLUDED TEMPLATE MODULE</text>
-      <text x="675" y="279" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="800" fill="#334155">STATUS</text>
-
-      <rect x="24" y="294" width="812" height="68" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
-      <text x="42" y="335" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#0f172a">${b0}</text>
-      <rect x="665" y="311" width="148" height="34" rx="8" fill="#dcfce7"/>
-      <text x="739" y="334" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="#166534" text-anchor="middle">✓ Automated</text>
-
-      <rect x="24" y="362" width="812" height="68" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
-      <text x="42" y="403" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#0f172a">${b1}</text>
-      <rect x="665" y="379" width="148" height="34" rx="8" fill="#dbeafe"/>
-      <text x="739" y="402" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="#1e40af" text-anchor="middle">✓ Pre-Wired</text>
-
-      <rect x="24" y="430" width="812" height="68" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
-      <text x="42" y="471" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#0f172a">${b2}</text>
-      <rect x="665" y="447" width="148" height="34" rx="8" fill="#fef3c7"/>
-      <text x="739" y="470" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="800" fill="#92400e" text-anchor="middle">✓ IRS-Ready</text>
-
-      <rect x="24" y="516" width="190" height="42" rx="8" fill="#166534"/>
-      <text x="119" y="543" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">📊 KPI Dashboard</text>
-      <rect x="226" y="516" width="190" height="42" rx="8" fill="#f1f5f9"/>
-      <text x="321" y="543" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#475569" text-anchor="middle">🧾 Income &amp; Log</text>
-      <rect x="428" y="516" width="190" height="42" rx="8" fill="#f1f5f9"/>
-      <text x="523" y="543" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" fill="#475569" text-anchor="middle">🏛️ Schedule C</text>
-    </g>
-  `;
-
-  if (templateId === "TPL-02") {
-    return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
-      <rect width="1000" height="1500" fill="#0f172a"/>
-      <rect x="75" y="68" width="460" height="46" rx="23" fill="#22c55e"/>
-      <text x="305" y="98" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="#052e16" text-anchor="middle">${badgeText}</text>
-      <text x="75" y="200" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="#ffffff">${titleSvg}</text>
-      ${sheetPreviewWidget(475, true)}
-      <rect x="70" y="1165" width="860" height="104" rx="20" fill="#22c55e"/>
-      <text x="500" y="1229" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#052e16" text-anchor="middle">${safeCta}</text>
-      <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#94a3b8" text-anchor="middle">SHEETCRAFT • GOOGLE SHEETS TEMPLATE • ${keywordTag}</text>
-    </svg>`;
-  }
-
-  if (templateId === "TPL-03") {
-    return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
-      <rect width="1000" height="1500" fill="${theme.pageBg}"/>
-      <rect width="1000" height="540" fill="${theme.primary}"/>
-      <rect x="75" y="65" width="460" height="46" rx="23" fill="${theme.badgeBg}"/>
-      <text x="305" y="95" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
-      <text x="75" y="195" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="#ffffff">${titleSvg}</text>
-      ${sheetPreviewWidget(455, false)}
-      <rect x="70" y="1150" width="860" height="104" rx="20" fill="${theme.accent}"/>
-      <text x="500" y="1214" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>
-      <text x="500" y="1380" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#475569" text-anchor="middle">SHEETCRAFT • ${keywordTag}</text>
-    </svg>`;
-  }
-
-  if (templateId === "TPL-04") {
-    return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
-      <rect width="1000" height="1500" fill="#ffffff"/>
-      <rect x="0" y="0" width="1000" height="22" fill="${theme.accent}"/>
-      <text x="75" y="95" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="800" fill="${theme.accent}">${badgeText} • GOOGLE SHEETS</text>
-      <text x="75" y="185" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="#0f172a">${titleSvg}</text>
-      ${sheetPreviewWidget(465, false)}
-      <rect x="70" y="1155" width="860" height="104" rx="20" fill="#0f172a"/>
-      <text x="500" y="1219" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>
-      <text x="500" y="1385" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#64748b" text-anchor="middle">SHEETCRAFT • INSTANT DIGITAL DOWNLOAD</text>
-    </svg>`;
-  }
-
-  return `<svg width="1000" height="1500"  xmlns="${SVG_NS}">
-    <rect width="1000" height="1500" fill="${theme.pageBg}"/>
-    <rect x="75" y="68" width="460" height="46" rx="23" fill="${theme.badgeBg}"/>
-    <text x="305" y="98" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="800" fill="${theme.badgeText}" text-anchor="middle">${badgeText}</text>
-    <text x="75" y="195" font-family="Arial, Helvetica, sans-serif" font-size="66" font-weight="800" fill="${theme.ink}">${titleSvg}</text>
-    ${sheetPreviewWidget(465, false)}
-    <rect x="70" y="1155" width="860" height="104" rx="20" fill="${theme.accent}"/>
-    <text x="500" y="1219" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="800" fill="#ffffff" text-anchor="middle">${safeCta}</text>
-    </svg>`;
+  return `<!DOCTYPE html>
+  <html>
+  <head>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { width: 1000px; height: 1500px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; overflow: hidden; }
+      .canvas { width: 1000px; height: 1500px; padding: 68px; display: flex; flex-direction: column; justify-content: space-between; }
+      .badge { display: inline-block; align-self: flex-start; padding: 12px 26px; border-radius: 999px; font-size: 20px; font-weight: 800; letter-spacing: 0.5px; }
+      .title { font-size: 66px; font-weight: 900; line-height: 1.14; letter-spacing: -1px; }
+      .laptop-wrap { width: 100%; display: flex; flex-direction: column; align-items: center; filter: drop-shadow(0 28px 45px rgba(0,0,0,0.45)); }
+      .laptop-screen { width: 810px; height: 520px; border: 14px solid #1e293b; border-radius: 22px 22px 0 0; overflow: hidden; background: #fff; }
+      .laptop-base { width: 890px; height: 26px; background: linear-gradient(180deg, #cbd5e1, #64748b); border-radius: 0 0 18px 18px; }
+      .tablet-frame { width: 100%; border-radius: 22px; overflow: hidden; box-shadow: 0 24px 48px rgba(0,0,0,0.22); border: 4px solid #e2e8f0; background: #fff; }
+      .cta { width: 100%; padding: 30px; border-radius: 20px; text-align: center; font-size: 35px; font-weight: 800; box-shadow: 0 12px 24px rgba(0,0,0,0.18); }
+      .footer { text-align: center; font-size: 22px; font-weight: 700; letter-spacing: 1px; }
+    </style>
+  </head>
+  <body>${layouts[templateId] || layouts["TPL-01"]}</body>
+  </html>`;
 }
 
 // Reads the Queue tab (columns A to N). Column N holds the keyword each pin was made from.
