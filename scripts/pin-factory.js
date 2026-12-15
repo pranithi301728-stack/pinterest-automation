@@ -622,7 +622,7 @@ async function fetchLifestylePhotos(count = 16) {
   const unsplashKey = process.env.UNSPLASH_ACCESS_KEY;
   if (unsplashKey) {
     try {
-      const unsplashUrl = "https://" + "https://unsplash.com";
+      const unsplashUrl = "https://unsplash.com";
       const res = await fetch(
         `${unsplashUrl}?query=${encodeURIComponent(query)}&orientation=portrait&per_page=${count}`,
         { headers: { Authorization: `Client-ID ${unsplashKey}` } }
