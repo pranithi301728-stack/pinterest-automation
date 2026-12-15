@@ -609,10 +609,7 @@ async function generateBatchPinCopy(jobs) {
   );
 }
 
-async function fetchPexelsPhotos(count = 10) {
-  const apiKey = process.env.PEXELS_API_KEY;
-  if (!apiKey) return [];
-
+async function fetchLifestylePhotos(count = 16) {
   const queries = [
     "person working on laptop desk",
     "freelancer home office coffee",
@@ -621,18 +618,48 @@ async function fetchPexelsPhotos(count = 10) {
   ];
   const query = queries[Math.floor(Math.random() * queries.length)];
 
-  try {
-    const res = await fetch(
-      `https://pexels.com{encodeURIComponent(query)}&orientation=portrait&per_page=${count}`,
-      { headers: { Authorization: apiKey } }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    return (data.photos || []).map((p) => p.src?.large2x || p.src?.large).filter(Boolean);
-  } catch (err) {
-    console.warn("Pexels fetch skipped:", err.message);
-    return [];
+  // Tier 1: Unsplash API
+  const unsplashKey = process.env.UNSPLASH_ACCESS_KEY;
+  if (unsplashKey) {
+    try {
+      const unsplashUrl = "https://" + "https://unsplash.com";
+      const res = await fetch(
+        `${unsplashUrl}?query=${encodeURIComponent(query)}&orientation=portrait&per_page=${count}`,
+        { headers: { Authorization: `Client-ID ${unsplashKey}` } }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const urls = (data.results || []).map((p) => p.urls?.regular).filter(Boolean);
+        if (urls.length) {
+          console.log(`Fetched ${urls.length} lifestyle photos from Unsplash.`);
+          return urls;
+        }
+      } else {
+        console.warn(`Unsplash HTTP ${res.status}; falling back to Openverse...`);
+      }
+    } catch (err) {
+      console.warn(`Unsplash failed (${err.message}); falling back to Openverse...`);
+    }
   }
+
+  // Tier 2: Openverse API (Zero-key fallback)
+  try {
+    const openverseUrl = "https://" + "api.openverse.org/v1/images/";
+    const res = await fetch(
+      `${openverseUrl}?q=${encodeURIComponent(query)}&aspect_ratio=tall&page_size=${count}`,
+      { headers: { "User-Agent": "SheetCraftPinFactory/1.0" } }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const urls = (data.results || []).map((p) => p.url).filter(Boolean);
+      console.log(`Fetched ${urls.length} lifestyle photos from Openverse.`);
+      return urls;
+    }
+  } catch (err) {
+    console.warn(`Openverse failed (${err.message}); using solid brand backgrounds.`);
+  }
+
+  return [];
 }
 
 function getPreviewDataUri(boardName, index) {
@@ -665,7 +692,7 @@ function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette,
 
   const hasPhoto = Boolean(photoUrl);
   const bgStyle = hasPhoto
-    ? `background-image: linear-gradient(180deg, rgba(15,23,42,0.88) 0%, rgba(15,23,42,0.55) 45%, rgba(15,23,42,0.94) 100%), url('${photoUrl}'); background-size: cover; background-position: center;`
+    ? `background-image: linear-gradient(180deg, rgba(15,23,42,0.88) 0%, rgba(15,23,42,0.52) 45%, rgba(15,23,42,0.94) 100%), url('${photoUrl}'); background-size: cover; background-position: center;`
     : `background: ${theme.pageBg};`;
 
   const screenHtml = previewUri
@@ -675,9 +702,7 @@ function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette,
          <div style="font-size:48px; font-weight:900; margin-top:20px; color:#0f172a;">$68,400</div>
        </div>`;
 
-  // 5 Distinct Designer Layouts
   const layouts = {
-    // TPL-01: Lifestyle Photo Background + 3D Tilted MacBook Frame
     "TPL-01": `
       <div class="canvas" style="${bgStyle} color:#fff;">
         <div class="badge" style="background:#22c55e; color:#052e16;">${badge}</div>
@@ -690,7 +715,6 @@ function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette,
         <div class="footer" style="color:#cbd5e1;">SHEETCRAFT • ${safeKw}</div>
       </div>`,
 
-    // TPL-02: Split Screen (Top Real Person/Desk Photo + Bottom Sheet Preview)
     "TPL-02": `
       <div class="canvas" style="background:${theme.pageBg}; color:${theme.ink}; padding:0;">
         <div style="height:460px; width:100%; ${hasPhoto ? `background-image:url('${photoUrl}'); background-size:cover; background-position:center;` : `background:${theme.primary};`}"></div>
@@ -704,7 +728,6 @@ function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette,
         </div>
       </div>`,
 
-    // TPL-03: Dark Mode Studio + Floating 3D iPad Frame
     "TPL-03": `
       <div class="canvas" style="background:radial-gradient(circle at top right, #1e293b, #090d16); color:#fff;">
         <div class="badge" style="background:${theme.badgeBg}; color:${theme.badgeText};">${badge} • GOOGLE SHEETS</div>
@@ -714,7 +737,6 @@ function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette,
         <div class="footer" style="color:#94a3b8;">SHEETCRAFT • INSTANT DIGITAL TEMPLATE</div>
       </div>`,
 
-    // TPL-04: Clean Light Editorial + Overlapping Accent Card
     "TPL-04": `
       <div class="canvas" style="background:#ffffff; color:#0f172a; border-top:22px solid ${theme.accent};">
         <div class="badge" style="background:${theme.badgeBg}; color:${theme.badgeText};">${badge}</div>
@@ -726,7 +748,6 @@ function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette,
         <div class="footer" style="color:#64748b;">SHEETCRAFT • ${safeKw}</div>
       </div>`,
 
-    // TPL-05: Blurred Lifestyle Photo Backdrop + Crisp Center Card
     "TPL-05": `
       <div class="canvas" style="${bgStyle} color:#fff;">
         <div style="background:rgba(15,23,42,0.78); backdrop-filter:blur(12px); padding:48px; border-radius:32px; border:2px solid rgba(255,255,255,0.18); display:flex; flex-direction:column; gap:28px; height:100%; justify-content:space-between;">
@@ -760,6 +781,7 @@ function buildPinHtml({ templateId, boardName, title, keyword, ctaText, palette,
   <body>${layouts[templateId] || layouts["TPL-01"]}</body>
   </html>`;
 }
+
 
 // Reads the Queue tab (columns A to N). Column N holds the keyword each pin was made from.
 function buildQueueLookup(existingQueue) {
@@ -1002,71 +1024,86 @@ async function main() {
   const pinsPerBoard = {};
   const usedKeywordCounts = new Map(); // sheetRowNum -> { rowMeta, count }
 
-  for (let i = 0; i < jobs.length; i++) {
-    const job = jobs[i];
-    const board = findBoard(job.boardName);
-    if (!board) {
-      console.warn(`Skipping pin for "${job.keyword}": unknown board "${job.boardName}"`);
-      continue;
-    }
+  const lifestylePhotos = await fetchLifestylePhotos(jobs.length);
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1000, height: 1500 } });
 
-    const copy = generatedCopyList[i];
-    const queueId = `Q-${dateFolder.replace(/-/g, "")}-${String(nextNum++).padStart(3, "0")}`;
-
-    const svg = buildPinSvg({
-      templateId: job.templateId,
-      boardName: board.name,
-      title: copy.pinTitle,
-      angle: job.decisionAngle,
-      keyword: job.keyword,
-      imageBullets: copy.imageBullets,
-      ctaText: copy.ctaText,
-      palette: copy.palette,
-    });
-
-    const relPngPath = `pins/${dateFolder}/${queueId}.png`;
-    const absPngPath = path.join(process.cwd(), relPngPath);
-    await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(absPngPath);
-
-    const imageUrl = GITHUB_REPOSITORY
-      ? `https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_BRANCH}/${relPngPath}`
-      : relPngPath;
-
-    const destinationUtmUrl = buildUtmUrl(job.baseUrl, {
-      boardName: board.name,
-      queueId,
-      templateId: job.templateId,
-      mode: job.mode,
-    });
-
-    pinsPerBoard[board.name] = (pinsPerBoard[board.name] || 0) + 1;
-
-    if (job.keywordRow) {
-      const existingEntry = usedKeywordCounts.get(job.keywordRow.sheetRowNum);
-      if (existingEntry) {
-        existingEntry.count += 1;
-      } else {
-        usedKeywordCounts.set(job.keywordRow.sheetRowNum, { rowMeta: job.keywordRow, count: 1 });
+  try {
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i];
+      const board = findBoard(job.boardName);
+      if (!board) {
+        console.warn(`Skipping pin for "${job.keyword}": unknown board "${job.boardName}"`);
+        continue;
       }
-    }
 
-    // Columns A to N. Keep "FALSE" as text: the Make.com filter checks for the text FALSE.
-    newQueueRows.push([
-      queueId,
-      copy.pinTitle,
-      copy.pinDescription,
-      imageUrl,
-      board.name,
-      job.decisionAngle,
-      destinationUtmUrl,
-      job.templateId,
-      "Pending",
-      "FALSE",
-      "",
-      "",
-      board.id,
-      job.keyword,
-    ]);
+      const copy = generatedCopyList[i];
+      const queueId = `Q-${dateFolder.replace(/-/g, "")}-${String(nextNum++).padStart(3, "0")}`;
+
+      const html = buildPinHtml({
+        templateId: job.templateId,
+        boardName: board.name,
+        title: copy.pinTitle,
+        keyword: job.keyword,
+        ctaText: copy.ctaText,
+        palette: copy.palette,
+        previewUri: getPreviewDataUri(board.name, i),
+        photoUrl: lifestylePhotos.length ? lifestylePhotos[i % lifestylePhotos.length] : "",
+      });
+
+      const relPngPath = `pins/${dateFolder}/${queueId}.png`;
+      const absPngPath = path.join(process.cwd(), relPngPath);
+
+      await page.setContent(html, { waitUntil: "domcontentloaded", timeout: 15000 });
+      await page.waitForTimeout(800);
+      const rawBuffer = await page.screenshot({ type: "png" });
+      await sharp(rawBuffer).png({ compressionLevel: 9 }).toFile(absPngPath);
+
+      const rawHost = "https://" + "https://githubusercontent.com";
+      const imageUrl = GITHUB_REPOSITORY
+        ? `${rawHost}/${GITHUB_REPOSITORY}/${GITHUB_BRANCH}/${relPngPath}`
+        : relPngPath;
+
+      const destinationUtmUrl = buildUtmUrl(job.baseUrl, {
+        boardName: board.name,
+        queueId,
+        templateId: job.templateId,
+        mode: job.mode,
+      });
+
+      pinsPerBoard[board.name] = (pinsPerBoard[board.name] || 0) + 1;
+
+      if (job.keywordRow) {
+        const existingEntry = usedKeywordCounts.get(job.keywordRow.sheetRowNum);
+        if (existingEntry) {
+          existingEntry.count += 1;
+        } else {
+          usedKeywordCounts.set(job.keywordRow.sheetRowNum, { rowMeta: job.keywordRow, count: 1 });
+        }
+      }
+
+      // Columns A to N. Keep "FALSE" as text: the Make.com filter checks for the text FALSE.
+      newQueueRows.push([
+        queueId,
+        copy.pinTitle,
+        copy.pinDescription,
+        imageUrl,
+        board.name,
+        job.decisionAngle,
+        destinationUtmUrl,
+        job.templateId,
+        "Pending",
+        "FALSE",
+        "",
+        "",
+        board.id,
+        job.keyword,
+      ]);
+    }
+  } 
+    
+  finally {
+    await browser.close();
   }
 
   if (!newQueueRows.length) {
